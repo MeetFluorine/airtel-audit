@@ -45,7 +45,7 @@
 /* KPI cards */
 .dsh-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
 .dsh-k{position:relative;border-radius:16px;padding:18px;display:grid;grid-template-columns:50px minmax(0,1fr);column-gap:14px;align-items:start;border:1px solid;min-height:112px;overflow:hidden}
-.dsh-k.blue{background:#F2F6FF;border-color:#DCE6FA}.dsh-k.green{background:#EEF9F2;border-color:#CBEBD8}.dsh-k.amber{background:#FFF7E8;border-color:#F6E3B8}
+.dsh-k.blue{background:#F2F6FF;border-color:#DCE6FA}.dsh-k.green{background:#EEF9F2;border-color:#CBEBD8}.dsh-k.amber{background:#FFF7E8;border-color:#F6E3B8}.dsh-k.purple{background:#F5F1FF;border-color:#E3D9FA}.dsh-k.teal{background:#EDF7F8;border-color:#C4E4E8}
 .dsh-k .ico{width:50px;height:50px;border-radius:13px;display:flex;align-items:center;justify-content:center}
 .dsh-k .lb{font-weight:600;font-size:14.5px;color:#0F1F1A;padding-top:2px}
 .dsh-k .nm{display:flex;align-items:baseline;gap:12px;margin-top:3px}

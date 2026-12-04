@@ -12,35 +12,53 @@ function reopenModal(sessionId, storeName, done) {
 
 /* ================= STORES ================= */
 PAGES.stores = async el => {
-  let stores = [], circles = [], asg = {}; const F = { circle: '', type: '', status: '', q: '', page: 0 }, PS = 10;
+  let stores = [], circles = [], asg = {}, asgU = {}, users = {}; const F = { circle: '', type: '', status: '', user: '', q: '', page: 0 }, PS = 10;
   async function load() {
+    if (window.__storesPreset && window.__storesPreset.type) { F.type = window.__storesPreset.type; window.__storesPreset = null; }   // from a dashboard Dedicated / Shared KPI card
     [stores, circles] = await Promise.all([getStores(), getCircles()]);
-    const [a, p] = await Promise.all([sb.from('user_store_assignments').select('user_id,store_id'), sb.from('profiles').select('id,full_name').eq('role', 'STORE_USER')]);
-    const nm = Object.fromEntries((p.data || []).map(x => [x.id, x.full_name])); asg = {};
-    (a.data || []).forEach(x => { if (nm[x.user_id]) (asg[x.store_id] = asg[x.store_id] || []).push(nm[x.user_id]); }); draw();
+    const [a, p] = await Promise.all([sb.from('user_store_assignments').select('user_id,store_id'), sb.from('profiles').select('id,full_name,email,employee_id,role').eq('role', 'STORE_USER')]);
+    const nm = Object.fromEntries((p.data || []).map(x => [x.id, x.full_name])); users = Object.fromEntries((p.data || []).map(x => [x.id, x])); asg = {}; asgU = {};
+    (a.data || []).forEach(x => { if (nm[x.user_id]) { (asg[x.store_id] = asg[x.store_id] || []).push(nm[x.user_id]); (asgU[x.store_id] = asgU[x.store_id] || []).push(x.user_id); } }); draw();
   }
-  const list = () => stores.filter(s => (!F.circle || s.circle_id === F.circle) && (!F.type || s.store_type === F.type) && (!F.status || (F.status === 'A') === !!s.active) && (!F.q || [s.code, s.name, s.locator || ''].join(' ').toLowerCase().includes(F.q)));
+  const list = () => stores.filter(s => (!F.circle || s.circle_id === F.circle) && (!F.type || s.store_type === F.type) && (!F.status || (F.status === 'A') === !!s.active) && (!F.user || (F.user === 'W') === !(asg[s.id] || []).length) && (!F.q || [s.code, s.name, s.locator || ''].join(' ').toLowerCase().includes(F.q)));
+  // Download the (filtered) store list with each store's assigned user(s): name, email, employee ID and role.
+  async function exportStores() {
+    const rows = list();
+    if (!rows.length) { toast('Nothing to export.', 'warn'); return; }
+    try { await loadXlsx(); } catch (e) { toast(e.message || 'Could not load the Excel library.', 'err'); return; }
+    const data = rows.map(s => { const us = (asgU[s.id] || []).map(id => users[id]).filter(Boolean);
+      return { 'Store code': s.code, 'Store name': s.name, 'Circle': s.circles?.code || '', 'Store type': s.store_type || '', 'Locator': s.locator || '', 'Status': s.active ? 'Active' : 'Inactive',
+        'Assigned user': (asg[s.id] || []).join(', '), 'User email': us.map(u => u.email || '').filter(Boolean).join(', '),
+        'Employee ID': us.map(u => u.employee_id || '').filter(Boolean).join(', '), 'Role': us.map(u => (u.role || '').replace('_', ' ')).filter(Boolean).join(', ') }; });
+    const ws = XLSX.utils.json_to_sheet(data), wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Stores');
+    const dd = new Date(), ymd = dd.getFullYear() + String(dd.getMonth() + 1).padStart(2, '0') + String(dd.getDate()).padStart(2, '0');
+    XLSX.writeFile(wb, `Stores_${ymd}.xlsx`);
+    toast(`Downloaded ${rows.length} store(s).`, 'ok');
+  }
   function table() {
     const l = list();
     return tbl(['Store Name', 'Locator', 'Circle', 'Store Type', 'Status', 'Assigned User', 'Action'], l.slice(F.page * PS, F.page * PS + PS).map(s => `<tr><td><b>${esc(s.code)}</b><br><span class="muted">${esc(s.name)}</span></td><td>${esc(s.locator || '—')}</td><td>${esc(s.circles?.code || '')}</td><td>${esc(s.store_type || '—')}</td>
       <td>${badge(s.active ? 'Active' : 'Inactive', s.active ? 'ok' : 'bad')}</td><td>${esc((asg[s.id] || []).join(', ') || '—')}</td><td>${isAdmin() ? `<button class="eyeb" data-act="edit" data-id="${s.id}" title="Edit store">${ic('edit', 16)}</button>` : `<a class="eyeb" href="#/storedetail?s=${s.id}" title="View store">${ic('eye', 16)}</a>`}</td></tr>`).join('')) + numPager(l.length, F.page, PS);
   }
   function draw() {
-    el.innerHTML = `<div class="filters" style="justify-content:flex-end">${isAdmin() ? `<button class="btn" data-act="circles">${ic('grid', 16)} Manage Circles</button><button class="btn yel" data-act="add">${ic('plus', 16)} Add Store</button>` : ''}</div>
-      <div class="card" style="padding:16px"><div class="filters">${sel2('f_ci', 'Circle', [['', 'All Circles'], ...circles.map(c => [c.id, c.code])], F.circle)}${sel2('f_ty', 'Store Type', [['', 'All Types'], ['Exclusive', 'Exclusive'], ['Shared', 'Shared']], F.type)}${sel2('f_st', 'Status', [['', 'All Status'], ['A', 'Active'], ['I', 'Inactive']], F.status)}
+    el.innerHTML = `<div class="filters" style="justify-content:flex-end">${isAdmin() ? `<button class="btn" data-act="circles">${ic('grid', 16)} Manage Circles</button><button class="btn yel" data-act="add">${ic('plus', 16)} Add Store</button>` : ''}<button class="btn" data-act="export">${ic('dl', 16)} Export</button></div>
+      <div class="card" style="padding:16px"><div class="filters">${sel2('f_ci', 'Circle', [['', 'All Circles'], ...circles.map(c => [c.id, c.code])], F.circle)}${sel2('f_ty', 'Store Type', [['', 'All Types'], ['Dedicated', 'Dedicated'], ['Shared', 'Shared']], F.type)}${sel2('f_st', 'Status', [['', 'All Status'], ['A', 'Active'], ['I', 'Inactive']], F.status)}${sel2('f_us', 'User', [['', 'All'], ['Y', 'With user'], ['W', 'Without user']], F.user)}
         <div style="flex:1;min-width:220px"><label>Search</label><div class="inp">${ic('search', 18)}<input id="f_q" placeholder="Search store name or locator..." value="${esc(F.q)}"></div></div></div><div id="tbl">${table()}</div></div>`;
   }
   const redraw = () => { const w = el.querySelector('#tbl'); if (w) w.innerHTML = table(); };
   const g = id => document.getElementById(id).value.trim();
   const storeForm = s => `<label>Store code ${s ? '' : '(exactly as in your records)'}</label><input id="f_code" value="${esc(s?.code || '')}" ${s ? 'disabled' : ''}><label>Display name</label><input id="f_name" value="${esc(s?.name || '')}">
-    <div class="row"><div><label>Locator</label><input id="f_loc" value="${esc(s?.locator || '')}" placeholder="e.g. SFX_JDP"></div><div><label>Store type</label><select id="f_typ"><option value="">—</option>${['Exclusive', 'Shared'].map(t => `<option ${s?.store_type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div></div>
+    <div class="row"><div><label>Locator</label><input id="f_loc" value="${esc(s?.locator || '')}" placeholder="e.g. SFX_JDP"></div><div><label>Store type</label><select id="f_typ"><option value="">—</option>${['Dedicated', 'Shared'].map(t => `<option ${s?.store_type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div></div>
     <label>Circle</label><select id="f_circle"><option value="">Select circle…</option>${circles.map(c => `<option value="${c.id}" ${s?.circle_id === c.id ? 'selected' : ''}>${esc(c.code)} - ${esc(c.name)}</option>`).join('')}</select>
     <label>Name in the stock report (optional)</label><input id="f_rep" value="${esc(s?.report_name || '')}" placeholder="Substore_Name as it appears in the Excel">${s ? `<label class="chk"><input type="checkbox" id="f_act" ${s.active ? 'checked' : ''}> Active (shown in signup)</label>` : ''}`;
-  el.onchange = e => { const m = { f_ci: 'circle', f_ty: 'type', f_st: 'status' }[e.target.id]; if (m) { F[m] = e.target.value; F.page = 0; redraw(); } };
+  el.onchange = e => { const m = { f_ci: 'circle', f_ty: 'type', f_st: 'status', f_us: 'user' }[e.target.id]; if (m) { F[m] = e.target.value; F.page = 0; redraw(); } };
   el.oninput = e => { if (e.target.id === 'f_q') { F.q = e.target.value.trim().toLowerCase(); F.page = 0; redraw(); } };
   el.onclick = e => {
     const p = e.target.closest('[data-np]'); if (p) { F.page = Number(p.dataset.np); return redraw(); }
-    const b = e.target.closest('[data-act]'); if (!b || !isAdmin()) return; const act = b.dataset.act, s = stores.find(x => x.id === b.dataset.id), c = circles.find(x => x.id === b.dataset.id);
+    const b = e.target.closest('[data-act]'); if (!b) return; const act = b.dataset.act, s = stores.find(x => x.id === b.dataset.id), c = circles.find(x => x.id === b.dataset.id);
+    if (act === 'export') { exportStores(); return; }
+    if (!isAdmin()) return;
     if (act === 'add' || act === 'edit') openModal(s ? 'Edit store' : 'Add store', storeForm(s), [cancelBtn, { label: 'Save', cls: 'yel', fn: async () => {
       if (!g('f_name') || !g('f_circle') || (!s && !g('f_code'))) { toast('Code, name and circle are required.', 'err'); return false; }
       const row = { name: g('f_name'), circle_id: g('f_circle'), report_name: g('f_rep') || null, locator: g('f_loc') || null, store_type: g('f_typ') || null };

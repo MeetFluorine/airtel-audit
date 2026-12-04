@@ -103,10 +103,12 @@ async function adminDash(el) {
      overview+stores, then the shortage split, then the two trend queries). */
   const pO = sb.rpc('dash_overview', { p_cycle: cid });
   const pS = sb.rpc('dash_stores', { p_cycle: cid });
+  const pG = getStores().then(r => r, () => []);   // store_type for the Dedicated / Shared KPI cards (dash_stores has no type column)
   const pB = sb.rpc('dash_shortage_breakdown', { p_cycle: cid }).then(r => r, () => null);  // 24 not run yet / failed: legend shows the total only
   const pT = loadTrends().then(() => null, e => { throw e; });
-  const [o, s] = await Promise.all([pO, pS]);
+  const [o, s, gs] = await Promise.all([pO, pS, pG]);
   if (o.error) throw o.error; if (s.error) throw s.error;
+  const typeOf = Object.fromEntries((gs || []).map(x => [x.id, x.store_type]));
   const b = await pB; if (b && !b.error) AD.breakdown = b.data;
   await pT;
   const rowsAll = s.data, circleOf = Object.fromEntries(rowsAll.map(r => [r.store_id, r.circle]));
@@ -125,18 +127,23 @@ async function adminDash(el) {
     const sum = k => done.reduce((a, r) => a + num(r[k]), 0);
     const T = { stores: rows.length, completed: done.length, in_progress: rows.filter(r => r.audit_status === 'IN_PROGRESS').length, expected: sum('expected'), matched: sum('matched'), short: sum('short'), excess: sum('excess') };
     T.not_started = T.stores - T.completed - T.in_progress; T.match_rate = T.expected > 0 ? 100 * T.matched / T.expected : null;
+    // Store-type split (Dedicated / Shared): counted inside the dashboard rows, so the two cards add up to Total Stores.
+    T.dedicated = rows.filter(r => typeOf[r.store_id] === 'Dedicated').length;
+    T.shared = rows.filter(r => typeOf[r.store_id] === 'Shared').length;
     const trend = AD.kpiTrend, prev = trend.length > 1 ? trend[trend.length - 2] : null, pS = prev ? num(prev.stores) : 0;
 
     /* KPI cards */
     const cur = { c: share(T.completed, T.stores), p: share(T.in_progress, T.stores), n: share(T.not_started, T.stores) };
     const old = prev ? { c: share(num(prev.completed), pS), p: share(num(prev.in_progress), pS), n: share(Math.max(0, pS - num(prev.completed) - num(prev.in_progress)), pS) } : { c: 0, p: 0, n: 100 };
     const dBadge = (d, total) => { const r = r1(d); return r > 0 ? `<span class="bdg up">↑ ${total ? '' : '+'}${r}%</span>` : r < 0 ? `<span class="bdg dn">↓ ${r}%</span>` : total ? '<span class="bdg up">↑ 0%</span>' : '<span class="bdg fl">− 0%</span>'; };
-    const series = k => trend.map(x => k === 's' ? num(x.stores) : k === 'c' ? num(x.completed) : k === 'p' ? num(x.in_progress) : Math.max(0, num(x.stores) - num(x.completed) - num(x.in_progress)));
+    const series = k => k === 'd' ? trend.map(() => T.dedicated) : k === 'h' ? trend.map(() => T.shared) : trend.map(x => k === 's' ? num(x.stores) : k === 'c' ? num(x.completed) : k === 'p' ? num(x.in_progress) : Math.max(0, num(x.stores) - num(x.completed) - num(x.in_progress)));
     const kc = (cls, tileStyle, icon, label, val, pctTxt, pctCol, sub, badge, k, col, tab) => `<div class="dsh-k ${cls}" role="button" tabindex="0" data-kpi="${tab}" title="View ${label === 'Total Stores' ? 'all' : label.toLowerCase()} stores"><span class="ico" style="${tileStyle}">${ic(icon, 24, 2)}</span><div><div class="lb">${label}</div><div class="nm"><b>${fn(val)}</b>${pctTxt ? `<span style="color:${pctCol}">${pctTxt}</span>` : ''}</div>${sub ? `<div class="sb2">${sub}</div>` : ''}</div>${badge}${adSpark(series(k), col, 'dshg-' + k)}</div>`;
     const kpis = kc('blue', 'background:#DCE8FF;color:#2F6FED', 'store', 'Total Stores', T.stores, '', '', '', dBadge(pS ? 100 * (T.stores - pS) / pS : 0, true), 's', '#2F6FED', 'ALL')
       + kc('green', 'background:#16A34A;color:#fff', 'check', 'Completed', T.completed, p1(cur.c) + '%', '#16A34A', `${fn(T.completed)} / ${fn(T.stores)} stores`, dBadge(cur.c - old.c), 'c', '#16A34A', 'COMPLETED')
       + kc('blue', 'background:#DCE8FF;color:#2F6FED', 'sync', 'In Progress', T.in_progress, p1(cur.p) + '%', '#2F6FED', `${fn(T.in_progress)} / ${fn(T.stores)} stores`, dBadge(cur.p - old.p), 'p', '#2F6FED', 'IN_PROGRESS')
-      + kc('amber', 'background:#FFE7B0;color:#F59E0B', 'alert', 'Not Started', T.not_started, p1(cur.n) + '%', '#F59E0B', `${fn(T.not_started)} / ${fn(T.stores)} stores`, dBadge(cur.n - old.n), 'n', '#F8B814', 'NOT_STARTED');
+      + kc('amber', 'background:#FFE7B0;color:#F59E0B', 'alert', 'Not Started', T.not_started, p1(cur.n) + '%', '#F59E0B', `${fn(T.not_started)} / ${fn(T.stores)} stores`, dBadge(cur.n - old.n), 'n', '#F8B814', 'NOT_STARTED')
+      + kc('purple', 'background:#EAE5FF;color:#7C3AED', 'home', 'Dedicated Stores', T.dedicated, T.stores ? p1(share(T.dedicated, T.stores)) + '%' : '', '#7C3AED', `${fn(T.dedicated)} / ${fn(T.stores)} stores`, '', 'd', '#7C3AED', 'DEDICATED')
+      + kc('teal', 'background:#D6F0F5;color:#0E7490', 'users', 'Shared Stores', T.shared, T.stores ? p1(share(T.shared, T.stores)) + '%' : '', '#0E7490', `${fn(T.shared)} / ${fn(T.stores)} stores`, '', 'h', '#0E7490', 'SHARED');
 
     /* circle heads (always all heads, the selected one is highlighted) */
     const headCards = heads.map((h, i) => { const st = num(h.stores), dn = num(h.completed), pend = st - dn, pc = v => st ? Math.round(100 * v / st) : 0, cs = h.circles || [], pl = pal[i % pal.length], on = AD.f && AD.f.type === 'head' && AD.f.key === h.key;
@@ -239,7 +246,9 @@ async function adminDash(el) {
     if (t.closest('a')) return;
     const h = t.closest('[data-head]'); if (h) { const hd = heads[+h.dataset.head], f = { type: 'head', key: hd.key, label: hd.label, circles: hd.circles || [] }; return setFilter(same(AD.f, f) ? null : f); }
     const c = t.closest('[data-circ]'); if (c) { const f = { type: 'circle', key: c.dataset.circ, label: c.dataset.circ + ' circle', circles: [c.dataset.circ] }; return setFilter(same(AD.f, f) ? null : f); }
-    const k = t.closest('[data-kpi]'); if (k) return go(k.dataset.kpi);
+    const k = t.closest('[data-kpi]'); if (k) { const tab = k.dataset.kpi;
+      if (tab === 'DEDICATED' || tab === 'SHARED') { window.__storesPreset = { type: tab === 'DEDICATED' ? 'Dedicated' : 'Shared' }; location.hash = '#/stores'; return; }
+      return go(tab); }
     const l = t.closest('[data-legend]'); if (l) { AD.metric = l.dataset.legend; return render(); }
     const r = t.closest('tr[data-go]'); if (r) location.hash = r.dataset.go;
   };
