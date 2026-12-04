@@ -14,7 +14,6 @@ function reopenModal(sessionId, storeName, done) {
 PAGES.stores = async el => {
   let stores = [], circles = [], asg = {}, asgU = {}, users = {}; const F = { circle: '', type: '', status: '', user: '', q: '', page: 0 }, PS = 10;
   async function load() {
-    if (window.__storesPreset && window.__storesPreset.type) { F.type = window.__storesPreset.type; window.__storesPreset = null; }   // from a dashboard Dedicated / Shared KPI card
     [stores, circles] = await Promise.all([getStores(), getCircles()]);
     const [a, p] = await Promise.all([sb.from('user_store_assignments').select('user_id,store_id'), sb.from('profiles').select('id,full_name,email,employee_id,role').eq('role', 'STORE_USER')]);
     const nm = Object.fromEntries((p.data || []).map(x => [x.id, x.full_name])); users = Object.fromEntries((p.data || []).map(x => [x.id, x])); asg = {}; asgU = {};
