@@ -93,13 +93,21 @@ function signupChoiceView() {
     ${card('#/signup/management', 'users', 'g', 'Management Level', 'For Circle Heads and Admins. Manage circles, stores, users and audits.')}</div>
     <div class="foot">Already have an account? <a href="#/login">Login here</a></div>`);
 }
+let signupStores = [];
+const signupStoreOpts = (type, circle) => {
+  const rows = (signupStores || []).filter(s => (!type || (s.store_type || '') === type) && (!circle || s.circle_code === circle));
+  const groups = {}; rows.forEach(s => (groups[s.circle_code] = groups[s.circle_code] || []).push(s));
+  return Object.keys(groups).sort().map(c => `<optgroup label="${esc(c)}">${groups[c].map(s => `<option value="${s.id}">${esc(s.name)} (${esc(s.code)})</option>`).join('')}</optgroup>`).join('');
+};
 async function signupView() {
   const { data, error } = await sb.rpc('public_store_list');
-  const groups = {}; (data || []).forEach(s => (groups[s.circle_code] = groups[s.circle_code] || []).push(s));
-  const opts = Object.keys(groups).sort().map(c => `<optgroup label="${esc(c)}">${groups[c].map(s => `<option value="${s.id}">${esc(s.name)} (${esc(s.code)})</option>`).join('')}</optgroup>`).join('');
+  signupStores = data || [];
+  const circles = [...new Set(signupStores.map(s => s.circle_code))].sort();
+  const opts = signupStoreOpts('', '');
   return authShell('register', `<h3>Store Level Sign Up</h3><p class="sub">Fill in your details to register. Your request will be reviewed by the admin.</p>${error ? '<div class="alert err">Could not load the store list. Please refresh.</div>' : ''}
     <form id="f">${fld('full_name', 'Full Name', 'user', 'text', 'Enter your full name', 'required')}${fld('employee_id', 'Employee ID', 'id', 'text', 'Enter employee ID', 'required')}
     <div class="row2">${fld('email', 'Email Address', 'mail', 'email', 'Enter your email', 'required autocomplete="username"')}${fld('mobile', 'Mobile Number', 'phone', 'tel', 'Enter mobile number', 'required pattern="[0-9]{10}" inputmode="numeric"')}</div>
+    <div class="row2"><div class="fld"><label for="f_stype">Store Type</label><div class="inp">${ic('store', 18)}<select id="f_stype"><option value="">All types</option><option>Dedicated</option><option>Shared</option></select></div></div><div class="fld"><label for="f_scircle">Circle</label><div class="inp">${ic('grid', 18)}<select id="f_scircle"><option value="">All circles</option>${circles.map(c => `<option>${esc(c)}</option>`).join('')}</select></div></div></div>
     <div class="row2"><div class="fld"><label for="store_id">Select Store</label><div class="inp">${ic('store', 18)}<select id="store_id" required><option value="">Choose your store</option>${opts}</select></div></div>${fld('password', 'Password', 'key', 'password', 'Create password', 'required minlength="8" autocomplete="new-password"')}</div>
     <div class="infobox">${ic('info', 20)}<div><b>Your registration will be sent for admin approval.</b>You will be able to log in once your account is approved.</div></div>
     <button class="btn go" type="submit">Register ${ic('arrow', 18)}</button></form><div class="foot">Already have an account? <a href="#/login">Login here</a></div>${backTo}`, true);
@@ -260,6 +268,12 @@ function wireLogin() {
 function wireForgot() { submit(async () => { const { error } = await sb.auth.resetPasswordForEmail(val('email'), { redirectTo: location.origin + location.pathname }); if (error) throw error; toast('If that email is registered, a reset link has been sent.', 'ok'); }); }
 function wireReset() { submit(async () => { const { error } = await sb.auth.updateUser({ password: document.getElementById('password').value }); if (error) throw error; S.recovery = false; toast('Password updated.', 'ok'); location.hash = '#/dashboard'; boot(); }); }
 function wireSignup() {
+  // Store Type + Circle pickers filter the store list (migration 43 adds store_type / circle_id to public_store_list).
+  const re = () => { const sel = document.getElementById('store_id'); if (!sel) return;
+    const t = (document.getElementById('f_stype') || {}).value || '', c = (document.getElementById('f_scircle') || {}).value || '';
+    sel.innerHTML = '<option value="">Choose your store</option>' + signupStoreOpts(t, c); };
+  const st = document.getElementById('f_stype'), sc = document.getElementById('f_scircle');
+  if (st) st.onchange = re; if (sc) sc.onchange = re;
   submit(async () => {
     if (!val('store_id')) { toast('Please select your store.', 'err'); return; }
     const { data, error } = await sb.auth.signUp({ email: val('email'), password: document.getElementById('password').value, options: { data: { full_name: val('full_name'), employee_id: val('employee_id'), mobile: val('mobile'), store_id: val('store_id') } } });

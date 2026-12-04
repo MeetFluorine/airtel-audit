@@ -83,7 +83,7 @@ if (!window.__adHashWired) { window.__adHashWired = true; window.addEventListene
 
 async function adminDash(el) {
   if (!S.cycleId) { adRemoveSearch(); return noCycle(el); }
-  const cid = S.cycleId, AD = { metric: 'short', range: 6, f: null, trend: [], kpiTrend: [], note: false, breakdown: null }, num = v => Number(v) || 0, share = (v, tot) => tot ? 100 * v / tot : 0;
+  const cid = S.cycleId, AD = { metric: 'short', range: 6, f: null, type: '', trend: [], kpiTrend: [], note: false, breakdown: null }, num = v => Number(v) || 0, share = (v, tot) => tot ? 100 * v / tot : 0;
 
   /* ---- trend data (all circles, or only the selected circles when filtered; cached) ---- */
   const cache = {};
@@ -103,10 +103,12 @@ async function adminDash(el) {
      overview+stores, then the shortage split, then the two trend queries). */
   const pO = sb.rpc('dash_overview', { p_cycle: cid });
   const pS = sb.rpc('dash_stores', { p_cycle: cid });
+  const pG = getStores().then(r => r, () => []);   // store_type for the top-bar Dedicated / Shared filter (dash_stores has no type column)
   const pB = sb.rpc('dash_shortage_breakdown', { p_cycle: cid }).then(r => r, () => null);  // 24 not run yet / failed: legend shows the total only
   const pT = loadTrends().then(() => null, e => { throw e; });
-  const [o, s] = await Promise.all([pO, pS]);
+  const [o, s, gs] = await Promise.all([pO, pS, pG]);
   if (o.error) throw o.error; if (s.error) throw s.error;
+  const typeOf = Object.fromEntries((gs || []).map(x => [x.id, x.store_type]));
   const b = await pB; if (b && !b.error) AD.breakdown = b.data;
   await pT;
   const rowsAll = s.data, circleOf = Object.fromEntries(rowsAll.map(r => [r.store_id, r.circle]));
@@ -121,7 +123,9 @@ async function adminDash(el) {
   const sc = () => el.closest('.page2');
 
   function render() {
-    const set = AD.f ? new Set(AD.f.circles) : null, rows = set ? rowsAll.filter(r => set.has(r.circle)) : rowsAll, done = rows.filter(r => r.audit_status === 'COMPLETED');
+    const set = AD.f ? new Set(AD.f.circles) : null,
+          typeRows = AD.type ? rowsAll.filter(r => typeOf[r.store_id] === AD.type) : rowsAll,
+          rows = set ? typeRows.filter(r => set.has(r.circle)) : typeRows, done = rows.filter(r => r.audit_status === 'COMPLETED');
     const sum = k => done.reduce((a, r) => a + num(r[k]), 0);
     const T = { stores: rows.length, completed: done.length, in_progress: rows.filter(r => r.audit_status === 'IN_PROGRESS').length, expected: sum('expected'), matched: sum('matched'), short: sum('short'), excess: sum('excess') };
     T.not_started = T.stores - T.completed - T.in_progress; T.match_rate = T.expected > 0 ? 100 * T.matched / T.expected : null;
@@ -138,15 +142,15 @@ async function adminDash(el) {
       + kc('blue', 'background:#DCE8FF;color:#2F6FED', 'sync', 'In Progress', T.in_progress, p1(cur.p) + '%', '#2F6FED', `${fn(T.in_progress)} / ${fn(T.stores)} stores`, dBadge(cur.p - old.p), 'p', '#2F6FED', 'IN_PROGRESS')
       + kc('amber', 'background:#FFE7B0;color:#F59E0B', 'alert', 'Not Started', T.not_started, p1(cur.n) + '%', '#F59E0B', `${fn(T.not_started)} / ${fn(T.stores)} stores`, dBadge(cur.n - old.n), 'n', '#F8B814', 'NOT_STARTED');
 
-    /* circle heads (always all heads, the selected one is highlighted) */
-    const headCards = heads.map((h, i) => { const st = num(h.stores), dn = num(h.completed), pend = st - dn, pc = v => st ? Math.round(100 * v / st) : 0, cs = h.circles || [], pl = pal[i % pal.length], on = AD.f && AD.f.type === 'head' && AD.f.key === h.key;
+    /* circle heads (always all heads, the selected one is highlighted) — totals come from the type-filtered rows, so the cards follow the store-type filter */
+    const headCards = heads.map((h, i) => { const cs = h.circles || [], hr = typeRows.filter(r => cs.includes(r.circle)), st = hr.length, dn = hr.filter(r => r.audit_status === 'COMPLETED').length, pend = st - dn, pc = v => st ? Math.round(100 * v / st) : 0, pl = pal[i % pal.length], on = AD.f && AD.f.type === 'head' && AD.f.key === h.key;
       return `<div class="dsh-h ${on ? 'sel' : ''}" role="button" tabindex="0" data-head="${i}" aria-pressed="${on}" title="${on ? 'Click to clear the filter' : 'Show the dashboard for ' + esc(h.label)}"><div class="hd"><span class="av" style="background:${pl[0]};color:${pl[1]}">${esc(init(h.label))}</span><div class="nm"><b title="${esc(h.label)}">${esc(h.label)}</b></div></div>
         <div class="chips">${cs.slice(0, 4).map(c => `<span title="${esc(c)}">${esc(c)}</span>`).join('')}${cs.length > 4 ? `<span>+${cs.length - 4}</span>` : ''}</div>
         <div class="st"><div><small>Total Stores</small><b>${st}</b></div><div><small>Completed</small><b class="g">${dn} (${pc(dn)}%)</b></div><div><small>Pending</small><b class="r">${pend} (${pc(pend)}%)</b></div></div></div>`; }).join('');
 
     /* circle heads manage a few circles, so they get one card per circle (all circles, the selected one is highlighted) */
     const isHead = !isAdmin(), cstat = {};
-    rowsAll.forEach(r => { const c = cstat[r.circle] = cstat[r.circle] || { name: r.circle, stores: 0, done: 0 }; c.stores++; if (r.audit_status === 'COMPLETED') c.done++; });
+    typeRows.forEach(r => { const c = cstat[r.circle] = cstat[r.circle] || { name: r.circle, stores: 0, done: 0 }; c.stores++; if (r.audit_status === 'COMPLETED') c.done++; });
     const circCards = Object.values(cstat).sort((a, b) => String(a.name).localeCompare(b.name)).map((c, i) => { const pend = c.stores - c.done, pc = v => c.stores ? Math.round(100 * v / c.stores) : 0, pl = pal[i % pal.length], on = AD.f && AD.f.type === 'circle' && AD.f.key === c.name;
       return `<div class="dsh-h dsh-c ${on ? 'sel' : ''}" role="button" tabindex="0" data-circ="${esc(c.name)}" aria-pressed="${on}" title="${on ? 'Click to clear the filter' : 'Show the dashboard for ' + esc(c.name)}"><div class="hd"><span class="av" style="background:${pl[0]};color:${pl[1]}">${esc(String(c.name).slice(0, 2).toUpperCase())}</span><div class="nm"><b title="${esc(c.name)}">${esc(c.name)}</b></div></div>
         <div class="st"><div><small>Total Stores</small><b>${c.stores}</b></div><div><small>Completed</small><b class="g">${c.done} (${pc(c.done)}%)</b></div><div><small>Pending</small><b class="r">${pend} (${pc(pend)}%)</b></div></div></div>`; }).join('');
@@ -159,7 +163,9 @@ async function adminDash(el) {
 
     /* stock condition (shortage split into in-transit / serialized / non-serialized) */
     const others = Math.max(0, T.expected - T.matched - T.short), stockTot = T.matched + T.short + T.excess + others;
-    const bd = AD.breakdown, bdn = v => Math.max(0, Math.round(Number(v) || 0));
+    // The shortage split comes from a server RPC with no store-type filter, so while a type is
+    // selected the donut shows totals only (no split) — the split would otherwise be all-type numbers.
+    const bd = AD.type ? null : AD.breakdown, bdn = v => Math.max(0, Math.round(Number(v) || 0));
     const shTransit = bd ? bdn(bd.short_transit) : 0, shSer = bd ? bdn(bd.ser_short) : 0, shNon = bd ? bdn(bd.non_short) : 0;
     /* shortage revision (database/32): accepted remarks explain part of the genuine shortage; the donut then
        shows the revised serialized / non-serialized split plus the explained slice, legend ends at the revised genuine total */
@@ -183,12 +189,12 @@ async function adminDash(el) {
       + shortSubs
       + legRow('Excess', T.excess, '#F8B814', '#FEF6DE', 'excess')
       + legRow('Others', others, '#7D8A99', '#F1F4F6', '', 'Expected units that are neither matched nor short');
-    const bdHint = !bd && isAdmin() ? `<div class="alert warn" style="margin:0 4px 10px"><b>Database update needed.</b> The shortage split (in-transit / serialized / non-serialized) is hidden because the database is on the older version. Run <code>database/24_stock_shortage_breakdown.sql</code> in the Supabase SQL editor, then refresh.</div>` : '';
+    const bdHint = !AD.breakdown && isAdmin() ? `<div class="alert warn" style="margin:0 4px 10px"><b>Database update needed.</b> The shortage split (in-transit / serialized / non-serialized) is hidden because the database is on the older version. Run <code>database/24_stock_shortage_breakdown.sql</code> in the Supabase SQL editor, then refresh.</div>` : '';
 
     /* tables */
     const crit = done.filter(r => r.match_rate != null && r.match_rate < 75).sort((a, b) => a.match_rate - b.match_rate || num(b.short) - num(a.short)).slice(0, 5);
     const critRows = crit.length ? crit.map(r => `<tr class="go" data-go="#/storedetail?s=${r.store_id}" title="${esc(r.code)}"><td><a class="sn" href="#/storedetail?s=${r.store_id}">${esc(r.name)}</a></td><td>${esc(r.circle)}</td><td class="neg">${pct(r.match_rate)}</td><td class="neg">${fn(r.short)}</td><td>${fn(r.excess)}</td></tr>`).join('') : '<tr><td colspan="5" class="none">No critical stores.</td></tr>';
-    const act = o.data.activity.filter(a => !set || set.has(circleOf[a.store_id])).slice(0, 5);
+    const act = o.data.activity.filter(a => (!set || set.has(circleOf[a.store_id])) && (!AD.type || typeOf[a.store_id] === AD.type)).slice(0, 5);
     const actRows = act.map(a => `<tr class="go" data-go="#/storedetail?s=${a.store_id}"><td><a class="sn" href="#/storedetail?s=${a.store_id}">${esc(a.store_code || '—')}</a></td><td>${esc(circleOf[a.store_id] || '-')}</td><td><span class="ap ${AP[a.event_type] || 'gr'}">${EVT[a.event_type] || esc(a.event_type)}</span></td><td class="tm">${ago(a.created_at)}</td></tr>`).join('') || '<tr><td colspan="4" class="none">No activity yet.</td></tr>';
 
     const now = new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }).replace(/\b(am|pm)\b/, m => m.toUpperCase());
@@ -250,13 +256,15 @@ async function adminDash(el) {
   };
   render();
 
-  /* ---- top-bar search (lives in the header; removed again when you leave the Dashboard) ---- */
+  /* ---- top-bar search + store-type filter (lives in the header; removed again when you leave the Dashboard) ---- */
   adRemoveSearch();
   const tbr = document.querySelector('.tb-r');
   if (tbr) {
     const box = document.createElement('div'); box.className = 'dsh-search'; box.id = 'dsh-tbs';
-    box.innerHTML = `<div class="inp2">${ic('search', 18, 2)}<input id="dsh-q" type="search" placeholder="Search stores, circles, or store codes..." autocomplete="off" aria-label="Search stores, circles, or store codes"></div><div class="res" id="dsh-res" hidden></div>`;
+    box.innerHTML = `<select id="dsh-type" aria-label="Store type filter"><option value="">All store types</option><option>Dedicated</option><option>Shared</option></select><div class="inp2">${ic('search', 18, 2)}<input id="dsh-q" type="search" placeholder="Search stores, circles, or store codes..." autocomplete="off" aria-label="Search stores, circles, or store codes"></div><div class="res" id="dsh-res" hidden></div>`;
     tbr.insertBefore(box, tbr.firstChild);
+    const ty = box.querySelector('#dsh-type');
+    ty.onchange = () => { AD.type = ty.value; render(); };   // client-side only: re-renders KPIs, Top 5, stock totals, head/circle cards and both tables
     const inp = box.querySelector('#dsh-q'), res = box.querySelector('#dsh-res');
     const find = () => { const q = inp.value.trim().toLowerCase(); if (!q) { res.hidden = true; return; }
       const hit = rowsAll.filter(r => (r.name + ' ' + r.code + ' ' + r.circle).toLowerCase().includes(q)).slice(0, 8);
