@@ -77,21 +77,22 @@ PAGES.stores = async el => {
 
 /* ================= USERS ================= */
 PAGES.users = async el => {
-  let stores = [], circles = [], rows = [], cha = {}, asg = {}; const F = { role: '', status: '', circle: '', q: '', page: 0 }, PS = 10;
+  let stores = [], circles = [], rows = [], cha = {}, ama = {}, asg = {}; const F = { role: '', status: '', circle: '', q: '', page: 0 }, PS = 10;
   const ST = { APPROVED: ['Active', 'ok'], PENDING: ['Pending', 'warn'], REJECTED: ['Rejected', 'bad'] };
   const byId = () => Object.fromEntries(stores.map(s => [s.id, s]));
   async function load() {
-    const [s, c, u, a, h] = await Promise.all([getStores(), getCircles(),
+    const [s, c, u, a, h, m] = await Promise.all([getStores(), getCircles(),
       sb.from('profiles').select('*').order('created_at', { ascending: false }).limit(1000),
-      sb.from('user_store_assignments').select('user_id,store_id'), sb.from('circle_head_assignments').select('user_id,circle_id')]);
+      sb.from('user_store_assignments').select('user_id,store_id'), sb.from('circle_head_assignments').select('user_id,circle_id'), sb.from('am_assignments').select('user_id,circle_id')]);
     if (u.error) throw u.error; stores = s; circles = c; rows = u.data; asg = Object.fromEntries((a.data || []).map(x => [x.user_id, x.store_id]));
     cha = {}; (h.data || []).forEach(x => (cha[x.user_id] = cha[x.user_id] || []).push(x.circle_id));
+    ama = {}; (m.data || []).forEach(x => (ama[x.user_id] = ama[x.user_id] || []).push(x.circle_id));
     if (!F.status && !F.touched) F.status = rows.some(r => r.status === 'PENDING') ? 'PENDING' : ''; draw();
   }
   const rq = u => !!u.requested_role && u.status !== 'APPROVED';            // a management (Circle Head / Admin) request that is not approved yet
   const effRole = u => rq(u) ? u.requested_role : u.role;
-  const circleOf = u => { const sid = byId(); if (rq(u)) return u.requested_role === 'ADMIN' ? '—' : ((u.requested_circles || []).join(', ') || '—'); if (u.role === 'ADMIN') return 'All'; if (u.role === 'CIRCLE_HEAD') return (cha[u.id] || []).map(i => (circles.find(c => c.id === i) || {}).code).filter(Boolean).join(', ') || '—'; const st = sid[asg[u.id] || u.requested_store_id]; return st ? (st.circles?.code || '—') : '—'; };
-  const list = () => { const sid = byId(); return rows.filter(u => (!F.role || effRole(u) === F.role) && (!F.status || u.status === F.status) && (!F.circle || (rq(u) ? (u.requested_circles || []).includes((circles.find(c => c.id === F.circle) || {}).code) : u.role === 'STORE_USER' ? (sid[asg[u.id] || u.requested_store_id] || {}).circle_id === F.circle : u.role === 'CIRCLE_HEAD' ? (cha[u.id] || []).includes(F.circle) : false))
+  const circleOf = u => { const sid = byId(); if (rq(u)) return u.requested_role === 'ADMIN' ? '—' : ((u.requested_circles || []).join(', ') || '—'); if (u.role === 'ADMIN') return 'All'; if (u.role === 'CIRCLE_HEAD') return (cha[u.id] || []).map(i => (circles.find(c => c.id === i) || {}).code).filter(Boolean).join(', ') || '—'; if (u.role === 'AM') return (ama[u.id] || []).map(i => (circles.find(c => c.id === i) || {}).code).filter(Boolean).join(', ') || '—'; const st = sid[asg[u.id] || u.requested_store_id]; return st ? (st.circles?.code || '—') : '—'; };
+  const list = () => { const sid = byId(); return rows.filter(u => (!F.role || effRole(u) === F.role) && (!F.status || u.status === F.status) && (!F.circle || (rq(u) ? (u.requested_circles || []).includes((circles.find(c => c.id === F.circle) || {}).code) : u.role === 'STORE_USER' ? (sid[asg[u.id] || u.requested_store_id] || {}).circle_id === F.circle : u.role === 'CIRCLE_HEAD' ? (cha[u.id] || []).includes(F.circle) : u.role === 'AM' ? (ama[u.id] || []).includes(F.circle) : false))
     && (!F.q || [u.full_name, u.employee_id, u.email, u.mobile].join(' ').toLowerCase().includes(F.q))); };
   function table() {
     const sid = byId(), l = list();
@@ -110,7 +111,7 @@ PAGES.users = async el => {
     const pend = rows.filter(r => r.status === 'PENDING').length;
     el.innerHTML = `<div class="filters" style="justify-content:flex-end"><button class="btn yel" data-act="invite">${ic('plus', 16)} Add User</button></div>
       ${pend ? `<div class="alert warn">${pend} registration request${pend === 1 ? ' is' : 's are'} waiting for approval.</div>` : ''}
-      <div class="card" style="padding:16px"><div class="filters">${sel2('f_ro', 'Role', [['', 'All Roles'], ['STORE_USER', 'Store User'], ['CIRCLE_HEAD', 'Circle Head'], ['ADMIN', 'Admin']], F.role)}${sel2('f_st', 'Status', [['', 'All Status'], ['PENDING', 'Pending'], ['APPROVED', 'Active'], ['REJECTED', 'Rejected']], F.status)}
+      <div class="card" style="padding:16px"><div class="filters">${sel2('f_ro', 'Role', [['', 'All Roles'], ['STORE_USER', 'Store User'], ['CIRCLE_HEAD', 'Circle Head'], ['AM', 'Assistant Manager'], ['ADMIN', 'Admin']], F.role)}${sel2('f_st', 'Status', [['', 'All Status'], ['PENDING', 'Pending'], ['APPROVED', 'Active'], ['REJECTED', 'Rejected']], F.status)}
         ${sel2('f_ci', 'Circle', [['', 'All Circles'], ...circles.map(c => [c.id, c.code])], F.circle)}<div style="flex:1;min-width:220px"><label>Search</label><div class="inp">${ic('search', 18)}<input id="f_q" placeholder="Search name, email or employee ID..." value="${esc(F.q)}"></div></div></div><div id="tbl">${table()}</div></div>`;
   }
   const redraw = () => { const w = el.querySelector('#tbl'); if (w) w.innerHTML = table(); };
@@ -121,7 +122,7 @@ PAGES.users = async el => {
     const b = e.target.closest('[data-act]'); if (!b) return;
     if (b.dataset.act === 'invite') { const link = location.origin + location.pathname + '#/signup';
       return openModal('Add a user', `<p>New users register themselves, then you approve them here and assign their store.</p><label>Registration link</label><div class="row"><div><input id="m_link" value="${esc(link)}" readonly></div><button class="btn" id="m_copy" type="button">Copy</button></div>
-        <p class="muted">The link lets them choose <b>Store Level</b> or <b>Management Level</b> (Circle Head / Admin). Management requests are approved by an administrator on this page.</p>`, [{ label: 'Close' }]).querySelector('#m_copy').onclick = () => { navigator.clipboard && navigator.clipboard.writeText(link); toast('Link copied.', 'ok'); }; }
+        <p class="muted">The link lets them choose <b>Store Level</b> or <b>Management Level</b> (Circle Head / Assistant Manager / Admin). Management requests are approved by an administrator on this page.</p>`, [{ label: 'Close' }]).querySelector('#m_copy').onclick = () => { navigator.clipboard && navigator.clipboard.writeText(link); toast('Link copied.', 'ok'); }; }
     const u = rows.find(r => r.id === b.dataset.id); if (!u) return; const cur = asg[u.id] || u.requested_store_id;
     if (b.dataset.act === 'delete') return askDeleteAccount({ title: `Delete ${u.full_name}?`, lead: `This permanently deletes the ${u.role.replace('_', ' ').toLowerCase()} account of <b>${esc(u.full_name)}</b>.`,
       bullets: ['Their login is removed. They cannot sign in again (they would have to register again).', 'Their name, email, mobile number and employee ID are erased and their store / circle assignment is removed.',
@@ -129,13 +130,13 @@ PAGES.users = async el => {
       run: async txt => { const { error } = await sb.rpc('admin_delete_user', { p_user: u.id, p_confirm: txt }); if (error) throw error; toast('User deleted.', 'ok'); load(); } });
     if (b.dataset.act === 'mapprove') {
       const want = new Set(u.requested_circles || []), isA = u.requested_role === 'ADMIN';
-      const o = openModal(`Approve ${u.full_name}`, `<label>Role</label><select id="m_role">${['CIRCLE_HEAD', 'ADMIN'].map(r => `<option value="${r}" ${r === u.requested_role ? 'selected' : ''}>${r.replace('_', ' ')}</option>`).join('')}</select>
-        <div id="m_ch" ${isA ? 'hidden' : ''}><label>Circles this Circle Head manages</label><div class="chips">${circles.map(c => `<label class="chk"><input type="checkbox" class="cc" value="${c.id}" ${want.has(c.code) ? 'checked' : ''}> ${esc(c.code)}</label>`).join('')}</div></div>
+      const o = openModal(`Approve ${u.full_name}`, `<label>Role</label><select id="m_role">${['CIRCLE_HEAD', 'AM', 'ADMIN'].map(r => `<option value="${r}" ${r === u.requested_role ? 'selected' : ''}>${r === 'AM' ? 'Assistant Manager' : r.replace('_', ' ')}</option>`).join('')}</select>
+        <div id="m_ch" ${isA ? 'hidden' : ''}><label>Circles they manage</label><div class="chips">${circles.map(c => `<label class="chk"><input type="checkbox" class="cc" value="${c.id}" ${want.has(c.code) ? 'checked' : ''}> ${esc(c.code)}</label>`).join('')}</div></div>
         <div id="m_warn" class="alert warn" ${isA ? '' : 'hidden'} style="margin-top:12px">Admins can see and change everything, including users and audits. Approve only if you know this person.</div>`, [cancelBtn,
         { label: 'Approve', cls: 'yel', fn: async m => { const role = m.querySelector('#m_role').value, ids = [...m.querySelectorAll('.cc:checked')].map(i => i.value);
-          if (role === 'CIRCLE_HEAD' && !ids.length) { toast('Select at least one circle.', 'err'); return false; }
-          const { error } = await sb.rpc('admin_approve_management', { p_user: u.id, p_role: role, p_circles: role === 'CIRCLE_HEAD' ? ids : [] }); if (error) throw error; toast('User approved.', 'ok'); load(); } }]);
-      return o.querySelector('#m_role').onchange = ev => { o.querySelector('#m_ch').hidden = ev.target.value !== 'CIRCLE_HEAD'; o.querySelector('#m_warn').hidden = ev.target.value !== 'ADMIN'; };
+          if ((role === 'CIRCLE_HEAD' || role === 'AM') && !ids.length) { toast('Select at least one circle.', 'err'); return false; }
+          const { error } = await sb.rpc('admin_approve_management', { p_user: u.id, p_role: role, p_circles: (role === 'CIRCLE_HEAD' || role === 'AM') ? ids : [] }); if (error) throw error; toast('User approved.', 'ok'); load(); } }]);
+      return o.querySelector('#m_role').onchange = ev => { o.querySelector('#m_ch').hidden = !(ev.target.value === 'CIRCLE_HEAD' || ev.target.value === 'AM'); o.querySelector('#m_warn').hidden = ev.target.value !== 'ADMIN'; };
     }
     const pick = `<label>Store</label><select id="m_store"><option value="">Select store…</option>${storeOpts(stores, cur)}</select>`;
     const need = () => { const v = document.getElementById('m_store').value; if (!v) { toast('Please select a store.', 'err'); return null; } return v; };
@@ -146,16 +147,18 @@ PAGES.users = async el => {
     if (b.dataset.act === 'reject') openModal(`Reject ${u.full_name}`, `<label>Reason (shown to the user)</label><textarea id="m_reason" rows="3"></textarea>`, [cancelBtn,
       { label: 'Reject', cls: 'danger', fn: async () => { const { error } = await sb.rpc('reject_user', { p_user: u.id, p_reason: document.getElementById('m_reason').value.trim() || null }); if (error) throw error; toast('Request rejected.', 'ok'); load(); } }]);
     if (b.dataset.act === 'role') {
-      const has = new Set(cha[u.id] || []);
-      const o = openModal(`Role for ${u.full_name}`, `<label>Role</label><select id="m_role">${['STORE_USER', 'CIRCLE_HEAD', 'ADMIN'].map(r => `<option ${r === u.role ? 'selected' : ''}>${r}</option>`).join('')}</select>
-        <div id="m_ch" ${u.role === 'CIRCLE_HEAD' ? '' : 'hidden'}><label>Circles this Circle Head manages</label><div class="chips">${circles.map(c => `<label class="chk"><input type="checkbox" class="cc" value="${c.id}" ${has.has(c.id) ? 'checked' : ''}> ${esc(c.code)}</label>`).join('')}</div></div>
+      const has = new Set(((u.role === 'AM' ? ama[u.id] : cha[u.id]) || []));
+      const o = openModal(`Role for ${u.full_name}`, `<label>Role</label><select id="m_role">${['STORE_USER', 'CIRCLE_HEAD', 'AM', 'ADMIN'].map(r => `<option ${r === u.role ? 'selected' : ''}>${r === 'AM' ? 'Assistant Manager' : r}</option>`).join('')}</select>
+        <div id="m_ch" ${(u.role === 'CIRCLE_HEAD' || u.role === 'AM') ? '' : 'hidden'}><label>Circles they manage</label><div class="chips">${circles.map(c => `<label class="chk"><input type="checkbox" class="cc" value="${c.id}" ${has.has(c.id) ? 'checked' : ''}> ${esc(c.code)}</label>`).join('')}</div></div>
         <p class="muted">Admins can see everything. Changing a role removes a store assignment or circle list that no longer applies.</p>`, [cancelBtn,
         { label: 'Save role', cls: 'yel', fn: async m => {
           const role = m.querySelector('#m_role').value; let r = await sb.rpc('admin_set_role', { p_user: u.id, p_role: role }); if (r.error) throw r.error;
           if (role === 'CIRCLE_HEAD') { r = await sb.from('circle_head_assignments').delete().eq('user_id', u.id); if (r.error) throw r.error;
             const ids = [...m.querySelectorAll('.cc:checked')].map(i => i.value); if (ids.length) { r = await sb.from('circle_head_assignments').insert(ids.map(c => ({ user_id: u.id, circle_id: c }))); if (r.error) throw r.error; } }
+          else if (role === 'AM') { r = await sb.from('am_assignments').delete().eq('user_id', u.id); if (r.error) throw r.error;
+            const ids = [...m.querySelectorAll('.cc:checked')].map(i => i.value); if (ids.length) { r = await sb.from('am_assignments').insert(ids.map(c => ({ user_id: u.id, circle_id: c }))); if (r.error) throw r.error; } }
           toast('Role updated.', 'ok'); load(); } }]);
-      o.querySelector('#m_role').onchange = ev => (o.querySelector('#m_ch').hidden = ev.target.value !== 'CIRCLE_HEAD');
+      o.querySelector('#m_role').onchange = ev => (o.querySelector('#m_ch').hidden = !(ev.target.value === 'CIRCLE_HEAD' || ev.target.value === 'AM'));
     }
   };
   await load();

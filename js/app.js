@@ -1,5 +1,5 @@
 // App core: auth screens, loading screens, role-based shell (sidebar + topbar), router.
-const ROLE_LABEL = { ADMIN: 'Administrator', CIRCLE_HEAD: 'Circle Head', STORE_USER: 'Store User' };
+const ROLE_LABEL = { ADMIN: 'Administrator', CIRCLE_HEAD: 'Circle Head', AM: 'Assistant Manager', STORE_USER: 'Store User' };
 const NAV_STORE = [['dashboard', 'Dashboard', 'home'], ['basedata', 'Base Data', 'box'], ['audit', 'Start Audit', 'play'], ['result', 'My Result', 'clip'], ['ranking', 'Ranking', 'trend'], ['profile', 'My Profile', 'user']];
 const NAV_STAFF = [{ k: 'dashboard', t: 'Dashboard', i: 'home' }, { k: 'ranking', t: 'Ranking', i: 'trend' },
   { g: 'mgmt', t: 'Management', i: 'grid', kids: [['stores', 'Stores'], ['users', 'Users']] },
@@ -33,6 +33,7 @@ async function loadProfile() {
     S.store = r.data ? r.data.stores : null;
   } else {
     if (data.role === 'CIRCLE_HEAD') { const r = await sb.from('circle_head_assignments').select('circles(code,name)').eq('user_id', uid); S.circles = (r.data || []).map(x => x.circles); }
+    if (data.role === 'AM') { const r = await sb.from('am_assignments').select('circles(code,name)').eq('user_id', uid); S.circles = (r.data || []).map(x => x.circles); }
     if (typeof loadCycles === 'function') await loadCycles();
   }
 }
@@ -118,7 +119,7 @@ async function signupMgmtView() {
   return authShell('register', `<h3>Management Level Sign Up</h3><p class="sub">For Circle Heads and Admins. An administrator reviews every request.</p>${error ? '<div class="alert err">Could not load the circle list. Please refresh.</div>' : ''}
     <form id="f">${fld('full_name', 'Full Name', 'user', 'text', 'Enter your full name', 'required')}${fld('employee_id', 'Employee ID', 'id', 'text', 'Enter employee ID', 'required')}
     <div class="row2">${fld('email', 'Email Address', 'mail', 'email', 'Enter your email', 'required autocomplete="username"')}${fld('mobile', 'Mobile Number', 'phone', 'tel', 'Enter mobile number', 'required pattern="[0-9]{10}" inputmode="numeric"')}</div>
-    <div class="row2"><div class="fld"><label for="req_role">Access Requested</label><div class="inp">${ic('users', 18)}<select id="req_role" required><option value="CIRCLE_HEAD">Circle Head</option><option value="ADMIN">Admin</option></select></div></div>${fld('password', 'Password', 'key', 'password', 'Create password', 'required minlength="8" autocomplete="new-password"')}</div>
+    <div class="row2"><div class="fld"><label for="req_role">Access Requested</label><div class="inp">${ic('users', 18)}<select id="req_role" required><option value="CIRCLE_HEAD">Circle Head</option><option value="AM">Assistant Manager</option><option value="ADMIN">Admin</option></select></div></div>${fld('password', 'Password', 'key', 'password', 'Create password', 'required minlength="8" autocomplete="new-password"')}</div>
     <div class="fld" id="circ_box"><label>Circles you will manage</label><div class="cpick">${codes.map(c => `<label class="cp"><input type="checkbox" class="rc" value="${esc(c)}"><span>${esc(c)}</span></label>`).join('') || '<span class="muted">No circles available yet.</span>'}</div></div>
     <div class="infobox">${ic('info', 20)}<div><b>Your request will be sent to an administrator.</b>You can log in once it is approved. Admin access is only given after the administrator verifies who you are.</div></div>
     <button class="btn go" type="submit">Request access ${ic('arrow', 18)}</button></form><div class="foot">Already have an account? <a href="#/login">Login here</a></div>${backTo}`, true);
@@ -282,10 +283,10 @@ function wireSignup() {
 }
 function wireSignupMgmt() {
   const role = document.getElementById('req_role'), box = document.getElementById('circ_box');
-  role.onchange = () => { box.hidden = role.value !== 'CIRCLE_HEAD'; };
+  role.onchange = () => { box.hidden = !(role.value === 'CIRCLE_HEAD' || role.value === 'AM'); };
   submit(async () => {
-    const circles = role.value === 'CIRCLE_HEAD' ? [...document.querySelectorAll('.rc:checked')].map(i => i.value) : [];
-    if (role.value === 'CIRCLE_HEAD' && !circles.length) { toast('Please select at least one circle.', 'err'); return; }
+    const circles = (role.value === 'CIRCLE_HEAD' || role.value === 'AM') ? [...document.querySelectorAll('.rc:checked')].map(i => i.value) : [];
+    if ((role.value === 'CIRCLE_HEAD' || role.value === 'AM') && !circles.length) { toast('Please select at least one circle.', 'err'); return; }
     const { data, error } = await sb.auth.signUp({ email: val('email'), password: document.getElementById('password').value,
       options: { data: { full_name: val('full_name'), employee_id: val('employee_id'), mobile: val('mobile'), requested_role: role.value, requested_circles: circles } } });
     if (error) throw error; if (!data.session) toast('Account created. Please confirm your email, then log in.', 'ok');
