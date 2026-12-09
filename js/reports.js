@@ -11,6 +11,8 @@ const REPORTS = {
     head: ['Audit Cycle', 'Circle', 'Store', 'Item Code', 'Inventory Status', 'Item Description', 'UOM', 'Quality', 'System Serial', 'Physical Serial', 'Expected Qty', 'Physical Qty', 'Matched Qty', 'Short Qty', 'Excess Qty', 'Variance Type', 'Audit Date', 'Submitted By', 'Type', 'In Transit', 'Shortage Remark', 'Accepted Qty', 'Revised Genuine Qty'] },
   shortage_remarks: { title: 'Shortage Remarks', desc: 'Every shortage row except in-transit, store-wise, with the full remark (category + reference + note) and its review outcome: Accepted, Partially Accepted, Not Accepted, Pending, or No Remark. The download keeps the approved mockup formatting (title, status colours, totals row).',
     head: ['Circle', 'Store Code', 'Store Name', 'Item Code', 'Item Description', 'Type', 'System Serial', 'Short Qty', 'Remark Category', 'Reference', 'Note', 'Claimed Qty', 'Accepted Qty', 'Review Status', 'Reviewed By', 'Reviewer Role', 'Reviewed On', 'Revised Genuine Qty'], shortageRemarks: true },
+  store_shortage_remarks: { title: 'Specific Store Shortage Remarks', desc: 'Remarks for one specific store: every shortage row except in-transit, with the full remark (category + reference + note) and its review outcome: Accepted, Partially Accepted, Not Accepted, Pending, or No Remark. Pick a store below — the store-scoped version of Shortage Remarks, same layout and formatting.',
+    head: ['Circle', 'Store Code', 'Store Name', 'Item Code', 'Item Description', 'Type', 'System Serial', 'Short Qty', 'Remark Category', 'Reference', 'Note', 'Claimed Qty', 'Accepted Qty', 'Review Status', 'Reviewed By', 'Reviewer Role', 'Reviewed On', 'Revised Genuine Qty'], shortageRemarks: true, need: 'store' },
   store_audit: { title: 'Store Audit Report', desc: 'One store, full reconciliation: overview + variance. Every line (matched, short, excess) split by Serialized / Non-Serialized, with an In-Transit flag', need: 'store',
     head: ['Audit Cycle', 'Circle', 'Store Code', 'Store Name', 'Item Code', 'Item Description', 'Inventory Status', 'UOM', 'Quality', 'Type', 'Serial No', 'Expected Qty', 'Physical Qty', 'Matched Qty', 'Short Qty', 'Excess Qty', 'Result', 'In Transit', 'Audit Date', 'Submitted By', 'Shortage Remark', 'Accepted Qty', 'Revised Genuine Qty', 'Row Note'] },
   pan_india: { title: 'Pan-India Audit Overview', desc: 'One row per store for the cycle: expected / physical / matched / short (in-transit, other, serialized, non-serialized splits) / excess / match rate. This replaces Store Summary (its Version and Last Updated columns are included). In-progress and not-started stores show — in the shortage splits instead of a misleading 0. The download ends with a GRAND TOTAL row; its match rate covers completed stores only.',
@@ -25,7 +27,7 @@ const REPORTS = {
 const GEN_GROUPS = [
   ['Store Reports', ['store_audit', 'store_status']],
   ['Overview Reports', ['pan_india', 'circle_summary']],
-  ['Variance Reports', ['variance', 'shortage_remarks']],
+  ['Variance Reports', ['variance', 'shortage_remarks', 'store_shortage_remarks']],
   ['User Reports', ['users']],
 ];
 const LOG_LBL = Object.assign({}, EVT, { LOGIN: 'Login', USER_APPROVED: 'User approved', USER_REJECTED: 'User rejected', USER_STORE_CHANGED: 'User store changed', REPORT_EXPORTED: 'Report exported',
@@ -72,7 +74,7 @@ function totalsRow(rep, rows) {
 // extra (variance only): { type: '' | 'ser' | 'non', show: '' | 'SHORT' | 'EXCESS' } — the Type filter reuses the
 // server's serial / nonserial branches, the Show filter the new p_variance_type parameter.
 async function downloadReport(rep, cycleId, circleId, storeId, inc, msgEl, extra) {
-  if (rep === 'shortage_remarks') return downloadShortageRemarks(cycleId, circleId, storeId, msgEl);
+  if (REPORTS[rep].shortageRemarks) return downloadShortageRemarks(rep, cycleId, circleId, storeId, msgEl);
   const R = REPORTS[rep], PSZ = 2000; let off = 0, all = [], total = 0;
   const srv = rep === 'variance' && extra ? (extra.type === 'ser' ? 'serial' : extra.type === 'non' ? 'nonserial' : 'variance') : rep;
   await loadXlsx();
@@ -98,7 +100,7 @@ async function downloadReport(rep, cycleId, circleId, storeId, inc, msgEl, extra
 // status colours, totals row, frozen header, autofilter. Pure builder
 // (rows + cycle name in, Excel buffer out) so the formatting can be
 // verified outside the page.
-function buildShortageRemarksWorkbook(rows, cycleName) {
+function buildShortageRemarksWorkbook(rows, cycleName, title) {
   const HEAD = REPORTS.shortage_remarks.head;
   const WIDTHS = [8, 17, 12, 13, 24, 15, 24, 10, 15, 24, 52, 11, 11, 18, 14, 13, 12, 13];
   const STATUS_FILL = { 'Accepted': 'FFE2EFDA', 'Partially Accepted': 'FFDDEBF7', 'Not Accepted': 'FFFCE4E4', 'Pending': 'FFFFF2CC', 'No Remark': 'FFE7E6E6' };
@@ -106,13 +108,13 @@ function buildShortageRemarksWorkbook(rows, cycleName) {
   const cnt = s => rows.filter(r => r['Review Status'] === s).length;
   const thin = { left: { style: 'thin', color: { argb: 'FFBFBFBF' } }, right: { style: 'thin', color: { argb: 'FFBFBFBF' } }, top: { style: 'thin', color: { argb: 'FFBFBFBF' } }, bottom: { style: 'thin', color: { argb: 'FFBFBFBF' } } };
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet('Shortage Remarks');
+  const ws = wb.addWorksheet(sheetName(title || 'Shortage Remarks'));
   ws.mergeCells(1, 1, 1, HEAD.length);
-  const t = ws.getCell(1, 1); t.value = 'Shortage Remarks Report';
+  const t = ws.getCell(1, 1); t.value = (title || 'Shortage Remarks') + ' Report';
   t.font = { bold: true, size: 14, color: { argb: 'FF0B2145' } };
   ws.mergeCells(2, 1, 2, HEAD.length);
   const sub = ws.getCell(2, 1);
-  sub.value = `Cycle: ${cycleName}  |  Stores: ${stores}  |  Rows: ${rows.length}  |  In-transit shortage rows: EXCLUDED  |  Accepted: ${cnt('Accepted')}  ·  Partially Accepted: ${cnt('Partially Accepted')}  ·  Not Accepted: ${cnt('Not Accepted')}  ·  Pending: ${cnt('Pending')}  ·  No Remark: ${cnt('No Remark')}`;
+  sub.value = `Cycle: ${cycleName}  |  Stores: ${stores}${stores === 1 && rows.length ? ` (${rows[0]['Store Code']})` : ''}  |  Rows: ${rows.length}  |  In-transit shortage rows: EXCLUDED  |  Accepted: ${cnt('Accepted')}  ·  Partially Accepted: ${cnt('Partially Accepted')}  ·  Not Accepted: ${cnt('Not Accepted')}  ·  Pending: ${cnt('Pending')}  ·  No Remark: ${cnt('No Remark')}`;
   sub.font = { italic: true, size: 11, color: { argb: 'FF404040' } };
   const hr = ws.getRow(3);
   HEAD.forEach((h, i) => {
@@ -144,8 +146,8 @@ function buildShortageRemarksWorkbook(rows, cycleName) {
   return wb.xlsx.writeBuffer();
 }
 
-async function downloadShortageRemarks(cycleId, circleId, storeId, msgEl) {
-  const PSZ = 2000; let off = 0, all = [], total = 0;
+async function downloadShortageRemarks(rep, cycleId, circleId, storeId, msgEl) {
+  const R = REPORTS[rep], PSZ = 2000; let off = 0, all = [], total = 0;
   await loadExcelJS();
   for (;;) {
     const { data, error } = await sb.rpc('shortage_remarks_rows', { p_cycle: cycleId, p_circle: circleId || null, p_store: storeId || null, p_offset: off, p_limit: PSZ, p_export: off === 0 });
@@ -157,11 +159,11 @@ async function downloadShortageRemarks(cycleId, circleId, storeId, msgEl) {
   if (!all.length) { toast('There is nothing to export for these filters.', 'err'); return; }
   const n = all.length;
   const cname = (S.cycles.find(c => c.id === cycleId) || {}).name || '';
-  const buffer = await buildShortageRemarksWorkbook(all, cname);
+  const buffer = await buildShortageRemarksWorkbook(all, cname, R.title);
   const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
   const d = new Date(), ymd = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
-  a.download = `Shadowfax_Airtel_Shortage_Remarks_${slug(cname)}_${ymd}.xlsx`;
+  a.download = `Shadowfax_Airtel_${slug(R.title)}_${slug(cname)}_${ymd}.xlsx`;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   toast(`Downloaded ${fn(n)} row(s).`, 'ok');
 }
@@ -193,7 +195,7 @@ async function downloadLogs(F, msgEl) {
 PAGES.reports = async el => {
   if (staffOnly(el)) return; if (!S.cycleId) return noCycle(el);
   const [circles, stores] = await Promise.all([getCircles(), getStores()]);
-  const TABS = { audit: ['Audit Reports', ['store_audit']], variance: ['Variance Reports', ['variance', 'shortage_remarks']],
+  const TABS = { audit: ['Audit Reports', ['store_audit']], variance: ['Variance Reports', ['variance', 'shortage_remarks', 'store_shortage_remarks']],
     overview: ['Overview Reports', ['pan_india', 'store_status', 'circle_summary']], users: ['User Reports', ['users']], activity: ['Audit Logs', null] };
   const st = { tab: 'audit', rep: 'store_audit', circle: '', store: '', inc: false, vtype: '', vshow: '', page: 0 }; const PS = 50, cid = S.cycleId;
   el.innerHTML = `<div class="bar" style="margin-bottom:12px"><span></span><button class="btn yel" id="genrep">${ic('plus', 16)} Generate Report</button></div>
@@ -201,7 +203,9 @@ PAGES.reports = async el => {
   const $ = id => el.querySelector('#' + id);
   const srvRep = () => st.rep === 'variance' ? (st.vtype === 'ser' ? 'serial' : st.vtype === 'non' ? 'nonserial' : 'variance') : st.rep;
   const args = (off, lim, exp) => ({ p_report: srvRep(), p_cycle: cid, p_circle: st.circle || null, p_store: st.store || null, p_include_matched: !!(REPORTS[st.rep].variance && st.inc), p_variance_type: (st.rep === 'variance' && st.vshow) || null, p_offset: off, p_limit: lim, p_export: !!exp });
-  function storeOptions(sel, onlyCircle) { const l = stores.filter(s => !onlyCircle || s.circle_id === onlyCircle); return '<option value="">All stores</option>' + l.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.circles?.code || '')} · ${esc(s.name)} (${esc(s.code)})</option>`).join(''); }
+  function storeOptions(sel, onlyCircle, q) { const query = String(q || '').trim().toLowerCase();
+    const l = stores.filter(s => (!onlyCircle || s.circle_id === onlyCircle) && (!query || (s.code + ' ' + (s.name || '')).toLowerCase().includes(query) || s.id === sel));
+    return '<option value="">All stores</option>' + l.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.circles?.code || '')} · ${esc(s.name)} (${esc(s.code)})</option>`).join(''); }
 
   // "Generate Report" modal: pick a report type, set its filters, download the Excel.
   function genModal() {
@@ -211,7 +215,7 @@ PAGES.reports = async el => {
       <p class="muted" id="gr-desc" style="margin:6px 0 12px"></p>
       <div class="fld"><label for="gr-cy">Audit cycle</label><div class="inp"><select id="gr-cy">${S.cycles.map(c => `<option value="${c.id}" ${c.id === cid ? 'selected' : ''}>${esc(c.name)}${c.status === 'ACTIVE' ? '' : ' (closed)'}</option>`).join('')}</select></div></div>
       <div class="row2"><div class="fld"><label for="gr-ci">Circle</label><div class="inp"><select id="gr-ci"><option value="">All my circles</option>${circles.map(c => `<option value="${c.id}">${esc(c.code)}</option>`).join('')}</select></div></div>
-      <div class="fld"><label for="gr-st">Store</label><div class="inp"><select id="gr-st"></select></div></div></div>
+      <div class="fld"><label for="gr-st">Store</label><input type="search" id="gr-st-q" placeholder="Search store code or name…" autocomplete="off"><div class="inp"><select id="gr-st"></select></div></div></div>
       <label class="chk" id="gr-incw"><input type="checkbox" id="gr-inc"> Also include matched records</label>
       <div class="row2" id="gr-vw"><div class="fld"><label for="gr-vtype">Type</label><div class="inp"><select id="gr-vtype"><option value="">All types</option><option value="ser">Serialized only</option><option value="non">Non-Serialized only</option></select></div></div>
       <div class="fld"><label for="gr-vshow">Show</label><div class="inp"><select id="gr-vshow"><option value="">All exceptions</option><option value="SHORT">Short only</option><option value="EXCESS">Excess only</option></select></div></div></div>
@@ -220,7 +224,7 @@ PAGES.reports = async el => {
         const rep = o.querySelector('#gr-type').value, cy = o.querySelector('#gr-cy').value || cid, ci = o.querySelector('#gr-ci').value, sti = o.querySelector('#gr-st').value;
         const need = REPORTS[rep].need, errEl = o.querySelector('#gr-err');
         const bad = m => { errEl.textContent = m; errEl.hidden = false; };
-        if (need === 'store' && !sti) { bad('Please select a store for the Store Audit Report.'); return false; }
+        if (need === 'store' && !sti) { bad(`Please select a store for ${REPORTS[rep].title}.`); return false; }
         errEl.hidden = true;
         await downloadReport(rep, cy, ci || null, sti || null, o.querySelector('#gr-inc').checked, o.querySelector('#gr-msg'), { type: o.querySelector('#gr-vtype').value, show: o.querySelector('#gr-vshow').value });
       } }]);
@@ -228,11 +232,12 @@ PAGES.reports = async el => {
     const sync = () => {
       const R = REPORTS[q('#gr-type').value];
       q('#gr-desc').textContent = R.desc;
-      q('#gr-st').innerHTML = storeOptions(q('#gr-st').value, q('#gr-ci').value);
+      q('#gr-st').innerHTML = storeOptions(q('#gr-st').value, q('#gr-ci').value, q('#gr-st-q') ? q('#gr-st-q').value : '');
       q('#gr-incw').hidden = !R.variance;
       q('#gr-vw').hidden = !R.variance;
     };
-    q('#gr-type').onchange = sync; q('#gr-ci').onchange = () => { q('#gr-st').innerHTML = storeOptions('', q('#gr-ci').value); };
+    q('#gr-type').onchange = sync; q('#gr-ci').onchange = () => { q('#gr-st').innerHTML = storeOptions('', q('#gr-ci').value, q('#gr-st-q') ? q('#gr-st-q').value : ''); };
+    if (q('#gr-st-q')) q('#gr-st-q').oninput = sync;
     q('#gr-st').innerHTML = storeOptions('', '');
     sync();
   }
@@ -252,11 +257,11 @@ PAGES.reports = async el => {
   }
   async function preview() {
     const R = REPORTS[st.rep];
-    const needMsg = R.need === 'store' && !st.store ? 'Select a store above to preview the Store Audit Report.'
+    const needMsg = R.need === 'store' && !st.store ? `Select a store above to preview ${R.title}.`
       : R.need === 'circle' && !st.circle ? 'Select a circle above to preview the Circle Shortage Report.' : '';
     if (needMsg) { $('prev').innerHTML = `<div class="alert info">${needMsg}</div>`; return; }
     $('prev').innerHTML = universeLoader();
-    const { data, error } = st.rep === 'shortage_remarks'
+    const { data, error } = REPORTS[st.rep].shortageRemarks
       ? await sb.rpc('shortage_remarks_rows', { p_cycle: cid, p_circle: st.circle || null, p_store: st.store || null, p_offset: st.page * PS, p_limit: PS, p_export: false })
       : await sb.rpc('report_rows', args(st.page * PS, PS, false)); if (error) { $('prev').innerHTML = `<div class="alert err">${esc(rpcMsg(error))}</div>`; return; }
     normRows(st.rep, data.rows);

@@ -10,6 +10,12 @@ PAGES.review = async el => {
   const ovf = { q: '', circle: '', status: 'PENDING', page: 0, ps: 10 };
   const entCache = {}, entOpen = new Set(), fetchingEnt = new Set(), showRevEnt = new Set(), checked = new Set();
   const gkey = (sid, cid) => sid + '|' + (cid || 'none');
+  // An entry is OPEN while it still has quantity left to decide: never
+  // reviewed, or reviewed but only partly accepted (0 < accepted < qty).
+  // Fully accepted (accepted >= qty) and rejected (accepted 0, reviewed)
+  // entries are closed. A partly accepted entry keeps showing here so
+  // its remainder can still be accepted or rejected.
+  const isOpen = e => e.status !== 'REVIEWED' || (Number(e.accepted_qty) > 0 && Number(e.accepted_qty) < Number(e.qty));
   const stOf = s => Number(s.pending_entries) > 0 ? 'PENDING' : Number(s.entries) > 0 ? 'REVIEWED' : 'NONE';
   const storeBy = sid => stores.find(s => s.session_id === sid);
 
@@ -23,21 +29,21 @@ PAGES.review = async el => {
 
   function entriesHtml(sid, cid) {
     const key = gkey(sid, cid), all = (entCache[key] || []).filter(e => (e.category_id || null) === (cid || null));
-    const pend = all.filter(e => e.status !== 'REVIEWED');
+    const pend = all.filter(isOpen);
     const showRev = showRevEnt.has(key) || !pend.length;
     const list = showRev ? all : pend;
     if (!entCache[key]) return '<div class="muted" style="padding:6px 2px">Loading entries…</div>';
     if (!list.length) return '<div class="muted" style="padding:6px 2px">No entries in this group.</div>';
     const rows = list.map(e => {
-      const rv = e.status === 'REVIEWED';
+      const open = isOpen(e), acc = Number(e.accepted_qty) || 0, rem = Math.max(Number(e.qty) - acc, 0);
       return `<tr>
-      <td>${rv ? '' : `<input type="checkbox" data-eck="${e.id}" ${checked.has(e.id) ? 'checked' : ''}>`}</td>
+      <td>${open ? `<input type="checkbox" data-eck="${e.id}" ${checked.has(e.id) ? 'checked' : ''}>` : ''}</td>
       <td><b>${esc(e.item_code)}</b><div class="muted">${esc(e.inventory_status || '')}${e.item_quality ? ' · ' + esc(e.item_quality) : ''}</div></td>
       <td>${e.item_sno ? esc(e.item_sno) : 'Qty ' + fn(e.qty)}</td>
       <td>${esc(e.reference || '—')}</td><td>${esc(e.remark || '—')}</td>
-      <td>${rv ? (Number(e.accepted_qty) > 0 ? '<span class="rchip acc">Accepted</span>' : '<span class="rchip rej">Not accepted</span>') : '<span class="rchip pen">Pending</span>'}</td>
-      <td class="rv-acc">${rv ? fn(e.accepted_qty) : e.is_serialized ? `<span>${fn(e.qty)}</span>` : `<input type="number" min="0" step="any" max="${e.qty}" value="${e.accepted_qty != null ? e.accepted_qty : e.qty}" data-eacc="${e.id}" data-max="${e.qty}">`}</td>
-      <td style="white-space:nowrap">${rv ? '' : `<button type="button" class="btn sm yel" data-esave="${e.id}" data-eqty="${e.qty}">Accept</button> <button type="button" class="btn sm rej" data-erej="${e.id}">Reject</button>`}</td></tr>`;
+      <td>${!open ? (acc > 0 ? '<span class="rchip acc">Accepted</span>' : '<span class="rchip rej">Not accepted</span>') : acc > 0 ? '<span class="rchip pen">Partially accepted</span>' : '<span class="rchip pen">Pending</span>'}</td>
+      <td class="rv-acc">${!open ? fn(e.accepted_qty) : e.is_serialized ? `<span>${fn(e.qty)}</span>` : `<input type="number" min="0" step="any" max="${rem}" value="${rem}" data-eacc="${e.id}" data-max="${rem}">`}</td>
+      <td style="white-space:nowrap">${!open ? '' : `<button type="button" class="btn sm yel" data-esave="${e.id}" data-eqty="${e.qty}">Accept</button> <button type="button" class="btn sm rej" data-erej="${e.id}">Reject</button>`}</td></tr>`;
     }).join('');
     const nSel = pend.filter(e => checked.has(e.id)).length;
     return `<table class="tbl rv-ent"><thead><tr><th></th><th>Item</th><th>SN / Qty</th><th>Reference</th><th>Note</th><th>Status</th><th>Accepted</th><th></th></tr></thead><tbody>${rows}</tbody></table>
@@ -108,13 +114,13 @@ PAGES.review = async el => {
 
   const RULES = [
     'Accepted quantity cannot be greater than claimed quantity.',
-    'If a remark is rejected, the full quantity will be considered as genuine shortage.',
+    'If a remark is rejected, the quantity that was not accepted will be considered as genuine shortage.',
     'Partially accepted quantity must be greater than 0 and less than the claimed quantity.',
     'Reference is mandatory for selected remark categories.',
     'Document/image is mandatory for item type: Image.',
     'At least one remark is required if genuine shortage is greater than 0.',
     'Duplicate serial numbers are not allowed.',
-    'Accepted quantity can be updated only for pending remarks.'
+    'Accepted quantity can be added to while a remark still has quantity left to decide.'
   ];
   const rulesHtml = () => `<div class="card" style="padding:8px 16px">${RULES.map((r, i) => `<div class="rv-rule"><span class="rv-rn">${i + 1}</span><p>${esc(r)}</p><span class="rchip acc">Active</span></div>`).join('')}</div>`;
 
@@ -128,12 +134,12 @@ PAGES.review = async el => {
     }
     const s = storeBy(sel);
     const pendG = s.groups.filter(g => Number(g.pending) > 0), revG = s.groups.filter(g => Number(g.pending) === 0);
-    const grpRow = (g, ro) => `<tr>
+    const grpRow = (g, ro) => { const rem = Math.max(Number(g.claimed) - Number(g.accepted), 0); return `<tr>
           <td><b>${esc(g.category)}</b>${!ro && g.pending ? ` <span class="rchip pen">${g.pending} pending</span>` : ''}${ro ? ' <span class="rchip acc">Reviewed</span>' : ''}</td><td>${g.entries}</td><td>${fn(g.claimed)}</td>
-          <td class="rv-acc">${ro ? fn(g.accepted) : `<input type="number" min="0" step="any" max="${g.claimed}" value="${g.pending === g.entries ? g.claimed : g.accepted}" data-gacc="${s.session_id}|${g.category_id || ''}" data-max="${g.claimed}">`}</td>
+          <td class="rv-acc">${ro ? fn(g.accepted) : `<input type="number" min="0" step="any" max="${rem}" value="${rem}" data-gacc="${s.session_id}|${g.category_id || ''}" data-max="${rem}">`}</td>
           <td style="white-space:nowrap">${ro ? '' : `<button type="button" class="btn sm yel" data-gsave="${s.session_id}" data-cat="${g.category_id || ''}">Accept</button> <button type="button" class="btn sm rej" data-grej="${s.session_id}" data-cat="${g.category_id || ''}">Reject</button>`}</td>
           <td><button type="button" class="btn sm" data-entries="${s.session_id}" data-cat="${g.category_id || ''}">${entOpen.has(gkey(s.session_id, g.category_id)) ? 'Hide entries' : 'View entries'}</button></td></tr>
-          ${entOpen.has(gkey(s.session_id, g.category_id)) ? `<tr><td colspan="6">${entriesHtml(s.session_id, g.category_id)}</td></tr>` : ''}`;
+          ${entOpen.has(gkey(s.session_id, g.category_id)) ? `<tr><td colspan="6">${entriesHtml(s.session_id, g.category_id)}</td></tr>` : ''}`; };
     return `<div class="card rv-shead"><div class="rv-shead-l"><button type="button" class="btn sm" data-back>← Stores</button>
         <span><b class="rv-code">${esc(s.code)}</b> <span class="muted">${esc(s.circle)} Circle</span> ${statusChip(s)}</span></div>
       <div class="rv-nums"><span>Reported <b class="r">${fn(s.reported)}</b></span><span>Claimed <b>${fn(s.claimed)}</b></span><span>Accepted <b class="g">${fn(s.accepted)}</b></span><span>Revised Genuine <b>${fn(s.revised)}</b></span></div></div>
@@ -193,7 +199,7 @@ PAGES.review = async el => {
     await refresh(true);
   }
   async function bulk(sid, cid, reject) {
-    const key = gkey(sid, cid), list = (entCache[key] || []).filter(e => e.status !== 'REVIEWED' && checked.has(e.id));
+    const key = gkey(sid, cid), list = (entCache[key] || []).filter(e => isOpen(e) && checked.has(e.id));
     if (!list.length) return;
     let fail = 0;
     for (const e of list) {
@@ -264,7 +270,7 @@ PAGES.review = async el => {
     if (t.id === 'ov-ps') { ovf.ps = Number(t.value); ovf.page = 0; render(); return; }
     if (t.dataset.eck) { if (t.checked) checked.add(t.dataset.eck); else checked.delete(t.dataset.eck); render(); return; }
     if (t.dataset.selall) { const key = t.dataset.selall, [sid, cid] = key.split('|');
-      (entCache[key] || []).filter(x => x.status !== 'REVIEWED' && (x.category_id || null) === (cid === 'none' ? null : cid)).forEach(x => t.checked ? checked.add(x.id) : checked.delete(x.id)); render(); return; }
+      (entCache[key] || []).filter(x => isOpen(x) && (x.category_id || null) === (cid === 'none' ? null : cid)).forEach(x => t.checked ? checked.add(x.id) : checked.delete(x.id)); render(); return; }
     if (t.dataset.showrev) { if (t.checked) showRevEnt.add(t.dataset.showrev); else showRevEnt.delete(t.dataset.showrev); render(); return; }
   };
   if (el.addEventListener) el.addEventListener('input', e => {
