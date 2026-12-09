@@ -148,7 +148,7 @@ PAGES.users = async el => {
       { label: 'Reject', cls: 'danger', fn: async () => { const { error } = await sb.rpc('reject_user', { p_user: u.id, p_reason: document.getElementById('m_reason').value.trim() || null }); if (error) throw error; toast('Request rejected.', 'ok'); load(); } }]);
     if (b.dataset.act === 'role') {
       const has = new Set(((u.role === 'AM' ? ama[u.id] : cha[u.id]) || []));
-      const o = openModal(`Role for ${u.full_name}`, `<label>Role</label><select id="m_role">${['STORE_USER', 'CIRCLE_HEAD', 'AM', 'ADMIN'].map(r => `<option ${r === u.role ? 'selected' : ''}>${r === 'AM' ? 'Assistant Manager' : r}</option>`).join('')}</select>
+      const o = openModal(`Role for ${u.full_name}`, `<label>Role</label><select id="m_role">${['STORE_USER', 'CIRCLE_HEAD', 'AM', 'ADMIN'].map(r => `<option value="${r}" ${r === u.role ? 'selected' : ''}>${r === 'AM' ? 'Assistant Manager' : r}</option>`).join('')}</select>
         <div id="m_ch" ${(u.role === 'CIRCLE_HEAD' || u.role === 'AM') ? '' : 'hidden'}><label>Circles they manage</label><div class="chips">${circles.map(c => `<label class="chk"><input type="checkbox" class="cc" value="${c.id}" ${has.has(c.id) ? 'checked' : ''}> ${esc(c.code)}</label>`).join('')}</div></div>
         <p class="muted">Admins can see everything. Changing a role removes a store assignment or circle list that no longer applies.</p>`, [cancelBtn,
         { label: 'Save role', cls: 'yel', fn: async m => {
