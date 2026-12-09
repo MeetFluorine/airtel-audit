@@ -25,15 +25,17 @@
 --   ORDERING: run after 41 (it redefines _store_rank, rank_my_store
 --   and rank_staff on top of 41's versions). If 36, 37, 40 or 41 is
 --   ever re-run after this file, re-run this file again.
---   The ALTER TYPE below must run as its own statement, NOT inside a
---   transaction block — the Supabase SQL editor runs each statement
---   on its own, so pasting this whole file there is fine.
+--   IMPORTANT — run database/44a_am_enum.sql FIRST, on its own, and
+--   let it finish before running this file. The enum value 'AM' must
+--   be committed before any statement here can use it; running this
+--   file without 44a first fails with error 55P04 (unsafe use of new
+--   enum value). The ALTER TYPE line is intentionally NOT in this
+--   file — it lives in 44a.
 -- Run once in the Supabase SQL editor (safe to re-run).
 -- =====================================================================
 
 
--- ---------- (A) the AM role value ----------
-alter type public.user_role add value if not exists 'AM';
+-- ---------- (A) the AM role value lives in 44a_am_enum.sql — run it first ----------
 
 -- ---------- (B) AM circle assignments (mirrors circle_head_assignments) ----------
 create table if not exists public.am_assignments (
