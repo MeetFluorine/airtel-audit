@@ -163,3 +163,53 @@ PAGES.users = async el => {
   };
   await load();
 };
+
+/* ================= SN PREFIX MAP ================= */
+/* Admin-only: the SN prefix -> item code pre-list used when a scanned
+   serial is not in base stock (migration 46). A prefix with one item
+   code auto-adds as Excess; a prefix with several shows a popup. */
+PAGES.snprefix = async el => {
+  if (!isAdmin()) { el.innerHTML = '<div class="card startcard"><h2>Admin only</h2><p class="muted">Only an administrator can manage the SN prefix map.</p></div>'; return; }
+  let rows = []; const F = { q: '', page: 0, ps: 10 };
+  async function load() {
+    const { data, error } = await sb.from('sn_prefix_map').select('id,prefix,item_code,item_description,item_uom,sn_count').order('prefix').order('sn_count', { ascending: false });
+    if (error) { toast(error.message || 'Could not load the SN prefix map. Run migration 46 first.', 'err'); return; }
+    rows = data || []; draw();
+  }
+  const modeOf = p => rows.filter(r => r.prefix === p).length > 1 ? 'Select' : 'Auto-add';
+  const list = () => rows.filter(r => !F.q || [r.prefix, r.item_code, r.item_description || ''].join(' ').toLowerCase().includes(F.q));
+  function table() {
+    const l = list();
+    return tbl(['SN Prefix', 'Item Code', 'Description', 'UOM', 'SNs', 'Mode', 'Action'], l.slice(F.page * F.ps, F.page * F.ps + F.ps).map(r => { const m = modeOf(r.prefix);
+      return `<tr><td><b>${esc(r.prefix)}</b></td><td><b>${esc(r.item_code)}</b></td><td>${esc(r.item_description || '—')}</td><td>${esc(r.item_uom || '—')}</td><td>${Number(r.sn_count) || 0}</td><td>${badge(m, m === 'Auto-add' ? 'ok' : 'warn')}</td>
+      <td class="nw"><button class="eyeb" data-act="edit" data-id="${r.id}" title="Edit row">${ic('edit', 16)}</button> <button class="eyeb" data-act="del" data-id="${r.id}" title="Delete row" style="color:#D92D20">${ic('trash', 16)}</button></td></tr>`; }).join('')) + numPager(l.length, F.page, F.ps);
+  }
+  function draw() {
+    el.innerHTML = `<div class="filters" style="justify-content:flex-end"><button class="btn yel" data-act="add">${ic('plus', 16)} Add Prefix</button></div>
+      <div class="card" style="padding:16px"><p class="muted">A prefix with one item code auto-adds as Excess when scanned. Add a second item code to the same prefix and it will show a popup to select instead. Prefixes are matched longest-first and are case-insensitive.</p>
+      <div class="filters">${sel2('f_ps', 'Rows per page', [[10, '10'], [20, '20'], [50, '50']], F.ps)}<div style="flex:1;min-width:220px"><label>Search</label><div class="inp">${ic('search', 18)}<input id="f_q" placeholder="Search prefix or item code..." value="${esc(F.q)}"></div></div></div><div id="tbl">${table()}</div></div>`;
+  }
+  const redraw = () => { const w = el.querySelector('#tbl'); if (w) w.innerHTML = table(); };
+  const g = id => document.getElementById(id).value.trim();
+  const rowForm = r => `<label>SN Prefix ${r ? '(cannot change)' : ''}</label><input id="f_prefix" value="${esc(r?.prefix || '')}" ${r ? 'disabled' : ''} placeholder="e.g. ANKODA" style="text-transform:uppercase">
+    <label>Item Code</label><input id="f_code" value="${esc(r?.item_code || '')}" placeholder="e.g. NKHCPELM6" style="text-transform:uppercase">
+    <div class="row"><div><label>Description</label><input id="f_desc" value="${esc(r?.item_description || '')}" placeholder="e.g. Modem Outdoor"></div><div><label>UOM</label><input id="f_uom" value="${esc(r?.item_uom || 'Number')}" placeholder="Number"></div></div>
+    <label>SN count (from base data, for ordering)</label><input id="f_cnt" type="number" min="0" step="1" value="${Number(r?.sn_count) || 0}">`;
+  el.onchange = e => { if (e.target.id === 'f_ps') { F.ps = Number(e.target.value); F.page = 0; redraw(); } };
+  el.oninput = e => { if (e.target.id === 'f_q') { F.q = e.target.value.trim().toLowerCase(); F.page = 0; redraw(); } };
+  el.onclick = async e => {
+    const p = e.target.closest('[data-np]'); if (p) { F.page = Number(p.dataset.np); return redraw(); }
+    const b = e.target.closest('[data-act]'); if (!b) return; const act = b.dataset.act, r = rows.find(x => String(x.id) === b.dataset.id);
+    if (act === 'add' || act === 'edit') openModal(r ? 'Edit prefix row' : 'Add prefix', rowForm(r), [cancelBtn, { label: 'Save', cls: 'yel', fn: async () => {
+      const prefix = g('f_prefix').toUpperCase(), code = g('f_code').toUpperCase();
+      if (!r && !prefix) { toast('SN Prefix is required.', 'err'); return false; }
+      if (!code) { toast('Item Code is required.', 'err'); return false; }
+      const cnt = Math.max(0, parseInt(g('f_cnt'), 10) || 0);
+      const row = { item_code: code, item_description: g('f_desc') || null, item_uom: g('f_uom') || null, sn_count: cnt, updated_at: new Date().toISOString() };
+      const res = r ? await sb.from('sn_prefix_map').update(row).eq('id', r.id) : await sb.from('sn_prefix_map').insert({ ...row, prefix });
+      if (res.error) throw res.error; toast('Prefix saved.', 'ok'); load(); } }]);
+    if (act === 'del' && r) openModal('Delete ' + r.prefix + ' → ' + r.item_code + '?', '<p>This removes the item code from the prefix pre-list. Scans with this prefix will no longer auto-add or offer it.</p>', [cancelBtn,
+      { label: 'Delete', cls: 'danger', fn: async () => { const { error } = await sb.from('sn_prefix_map').delete().eq('id', r.id); if (error) throw error; toast('Deleted.', 'ok'); load(); } }]);
+  };
+  await load();
+};

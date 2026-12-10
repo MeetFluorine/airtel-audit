@@ -7,6 +7,42 @@ const hhmm = () => new Date().toLocaleTimeString('en-IN', { hour: '2-digit', min
 const greet = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
 function beep(ok) { try { const A = window.AudioContext || window.webkitAudioContext; if (!A) return; const c = beep.c || (beep.c = new A()), o = c.createOscillator(), g = c.createGain();
   o.frequency.value = ok ? 880 : 220; g.gain.value = .07; o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + (ok ? .08 : .25)); } catch (e) {} }
+/* Distinct excess beep: two quick mid-tone beeps (660Hz). Reserved for the
+   Case A auto-add, so the store team hears at once that the serial went in
+   as Excess without typing. Matched stays a single high beep, errors a
+   single low beep. */
+function beepExcess() { try { const A = window.AudioContext || window.webkitAudioContext; if (!A) return; const c = beep.c || (beep.c = new A()), t0 = c.currentTime; [0, .12].forEach(dt => { const o = c.createOscillator(), g = c.createGain(); o.frequency.value = 660; g.gain.value = .07; o.connect(g); g.connect(c.destination); o.start(t0 + dt); o.stop(t0 + dt + .08); }); } catch (e) {} }
+
+/* ---- SN prefix -> item code pre-list (excess capture, migration 46) ----
+   The map is fetched once and cached. If it cannot be loaded (table not
+   migrated yet, or offline), scanning falls back to the free-text panel. */
+let SNPM = null;
+async function loadSnPrefixMap() {
+  if (SNPM) return SNPM;
+  try {
+    const { data, error } = await sb.from('sn_prefix_map').select('prefix,item_code,item_description,item_uom,sn_count').order('prefix').order('sn_count', { ascending: false });
+    if (error) throw error;
+    SNPM = (data || []).map(r => ({ prefix: String(r.prefix || '').toUpperCase(), item_code: r.item_code, item_description: r.item_description || '', item_uom: r.item_uom || '', sn_count: Number(r.sn_count) || 0 }));
+  } catch (e) { SNPM = null; }
+  return SNPM;
+}
+/* Longest matching prefix (case-insensitive). Returns the candidate rows
+   for that prefix, highest sn_count first; [] when nothing matches;
+   null when the map itself is unavailable. */
+function snPrefixCandidates(serial) {
+  if (!SNPM || !SNPM.length) return null;
+  const s = String(serial || '').toUpperCase();
+  let best = '';
+  for (const r of SNPM) { if (r.prefix && s.startsWith(r.prefix) && r.prefix.length > best.length) best = r.prefix; }
+  if (!best) return [];
+  return SNPM.filter(r => r.prefix === best);
+}
+/* Description / UOM for an item code from the map, when known. */
+function snpmDesc(code) {
+  if (!SNPM) return null;
+  const r = SNPM.find(x => x.item_code === code);
+  return r ? { item_description: r.item_description, item_uom: r.item_uom } : null;
+}
 const livePill = () => `<span class="live ${navigator.onLine ? '' : 'off'}" id="live"><i></i><span>${navigator.onLine ? 'Live' : 'Offline'}</span></span>`;
 const setLive = b => { const l = document.getElementById('live'); if (l) { l.classList.toggle('off', !b); l.lastChild.textContent = b ? 'Live' : 'Offline'; } };
 window.addEventListener('online', () => setLive(true)); window.addEventListener('offline', () => setLive(false));
@@ -86,7 +122,8 @@ PAGES.audit = async el => {
 /* ---- scanner ---- */
 function scanner(el, c) {
   const sid = c.session.id; Q.init(sid);
-  const st = { counts: c.counts || { serial: 0, entries: 0, units: 0 }, recent: [], net: navigator.onLine, pick: null, opts: [], ck: null };
+  loadSnPrefixMap(); /* warm the excess pre-list in the background */
+  const st = { counts: c.counts || { serial: 0, entries: 0, units: 0 }, recent: [], net: navigator.onLine, pick: null, opts: [], ck: null, pendingAdd: {} };
   el.innerHTML = `${c.session.reopen_reason ? `<div class="alert warn"><b>Your audit was reopened by an administrator</b> (${fdt(c.session.reopened_at)}): ${esc(c.session.reopen_reason)}. Your earlier counts are kept; add what was missed and submit again.</div>` : ''}
     <div class="scanhead"><div class="tabs seg"><button class="tab on" data-t="ser">Serialized Scan</button><button class="tab" data-t="non">Non-Serialized Entry</button></div>${livePill()}</div>
     <div class="aud"><div class="aud-main">
@@ -136,6 +173,54 @@ function scanner(el, c) {
       $('unl-add').onclick = add; $('unl-skip').onclick = () => fin(null); $('uc').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
     });
   }
+  /* Resolve the item code for an unlisted serial through the SN prefix
+     pre-list (migration 46). Case A: one candidate -> auto-add (no
+     typing). Case B: several candidates -> popup to select (no typing).
+     Case C: no prefix matches -> popup with the searchable pre-list
+     plus a free-text fallback (the ONLY place free text exists). When
+     the map cannot be loaded, fall back to the free-text panel above. */
+  function resolveUnlistedCode(serial) {
+    return new Promise(async resolve => {
+      const map = await loadSnPrefixMap();
+      if (!map) { resolve(await askCode(serial)); return; }
+      const cands = snPrefixCandidates(serial);
+      if (cands.length === 1) {
+        const c = cands[0];
+        st.pendingAdd[serial] = { item_code: c.item_code, item_description: c.item_description, item_uom: c.item_uom, src: 'auto' };
+        resolve(c.item_code); return;
+      }
+      if (cands.length > 1) {
+        const opt = (c, i) => `<label class="opt" data-i="${i}"><input type="radio" name="snpm" ${i === 0 ? 'checked' : ''}><span class="tile">${ic('box', 18)}</span><span><b>${esc(c.item_code)}</b><br><span class="muted">${esc(c.item_description || '')}${c.item_uom ? ' (' + esc(c.item_uom) + ')' : ''} · ${fn(c.sn_count)} SNs</span></span></label>`;
+        const o = openModal('Select item code — ' + serial, `<p class="muted">This serial is not in your store base stock. Its prefix matches more than one item code — select the correct one.</p><div class="itemlist">${cands.map(opt).join('')}</div><p class="muted">Typing is not needed here: pick one of the item codes above.</p>`,
+          [cancelBtn, { label: 'Add as Excess', cls: 'yel', fn: async () => {
+            const sel = o.querySelector('input[name="snpm"]:checked');
+            const c = cands[Number(sel ? sel.closest('.opt').dataset.i : 0)] || cands[0];
+            st.pendingAdd[serial] = { item_code: c.item_code, item_description: c.item_description, item_uom: c.item_uom, src: 'pick' };
+            resolve(c.item_code);
+          } }]);
+        o.addEventListener('remove', () => resolve(null));
+        return;
+      }
+      // Case C: no prefix matches — searchable pre-list + free-text fallback.
+      const byCode = {};
+      for (const r of map) { if (!byCode[r.item_code] || r.sn_count > byCode[r.item_code].sn_count) byCode[r.item_code] = r; }
+      const all = Object.values(byCode).sort((a, b) => b.sn_count - a.sn_count);
+      const optC = (c, i) => `<label class="opt" data-i="${i}"><input type="radio" name="snpm"><span class="tile">${ic('box', 18)}</span><span><b>${esc(c.item_code)}</b><br><span class="muted">${esc(c.item_description || '')}${c.item_uom ? ' (' + esc(c.item_uom) + ')' : ''}</span></span></label>`;
+      const o = openModal('Add excess — ' + serial, `<p class="muted">This serial is not in your store base stock and its prefix is not in the pre-list. Select the correct item code below.</p>
+        <label>Search item code</label><div class="inp">${ic('search', 18)}<input id="snpm-q" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Search item code or description..."></div>
+        <div id="snpm-opts" class="itemlist">${all.map(optC).join('')}</div>
+        <label>Or type the item code (only if it is not in the list above)</label><input id="snpm-typed" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Item Code">`,
+        [cancelBtn, { label: 'Add as Excess', cls: 'yel', fn: async () => {
+          const sel = o.querySelector('input[name="snpm"]:checked');
+          const typed = o.querySelector('#snpm-typed').value.trim().toUpperCase();
+          if (sel) { const c = all[Number(sel.closest('.opt').dataset.i)]; st.pendingAdd[serial] = { item_code: c.item_code, item_description: c.item_description, item_uom: c.item_uom, src: 'pick' }; resolve(c.item_code); }
+          else if (typed) { st.pendingAdd[serial] = { item_code: typed, item_description: '', item_uom: '', src: 'manual' }; resolve(typed); }
+          else { toast('Select an item code or type one.', 'err'); return false; }
+        } }]);
+      o.querySelector('#snpm-q').oninput = e => { const q = e.target.value.trim().toUpperCase(); o.querySelectorAll('#snpm-opts .opt').forEach(l => { l.style.display = (!q || l.textContent.toUpperCase().includes(q)) ? '' : 'none'; }); };
+      o.addEventListener('remove', () => resolve(null));
+    });
+  }
   Q.ui = {
     status: paint, online: b => { if (st.net !== b) { st.net = b; setLive(b); paint(); if (!b) toast('Network connection interrupted. Your scan has been queued.', 'err'); } },
     async done(it, d, err) {
@@ -155,10 +240,16 @@ function scanner(el, c) {
       }
       if (s === 'MATCHED') { showRes('res', 'ok', `<span>${ic('check', 18)} Serial scanned successfully!</span>${badge('Matched', 'ok')}`, rg([['Item Code', d.item_code], ['Description', d.item_description], ['Inventory Status', d.inventory_status], ['UoM', d.item_uom], ['Quality', d.item_quality], ['Serial Number', d.serial]])); recent(d.item_code, d.serial, 'Matched', 'ok'); beep(true); }
       else if (s === 'DUPLICATE') { showRes('res', 'warn', '⚠ Already Scanned', `<div class="rg"><span>Serial</span><b>${esc(d.serial)}</b></div><div class="muted">Previously scanned in this audit.</div>`); recent('', d.serial, 'Duplicate', 'warn'); beep(false); }
-      else if (s === 'UNLISTED_ADDED') { showRes('res', 'err', 'Added as physical stock', rg([['Item Code', d.item_code], ['Serial', d.serial]]) + '<div class="muted">Not in your store base stock.</div>'); recent(d.item_code, d.serial, 'Unlisted', 'bad'); beep(false); }
+      else if (s === 'UNLISTED_ADDED') {
+        const pa = st.pendingAdd[d.serial] || null; delete st.pendingAdd[d.serial];
+        const dd = snpmDesc(d.item_code), desc = (pa && pa.item_description) || d.item_description || (dd && dd.item_description) || '', uom = (pa && pa.item_uom) || d.item_uom || (dd && dd.item_uom) || '';
+        if (pa && pa.src === 'auto') { showRes('res', 'ok', 'Added as Excess (auto-matched)', rg([['Item Code', d.item_code], ['Description', desc], ['UoM', uom], ['Serial', d.serial]]) + '<div class="muted">Auto-matched by SN prefix — no typing needed.</div>'); recent(d.item_code, d.serial, 'Excess (auto)', 'ok'); beepExcess(); }
+        else if (pa) { showRes('res', 'ok', 'Added as Excess', rg([['Item Code', d.item_code], ['Description', desc], ['UoM', uom], ['Serial', d.serial]]) + '<div class="muted">Not in your store base stock.</div>'); recent(d.item_code, d.serial, 'Excess', 'ok'); beep(true); }
+        else { showRes('res', 'err', 'Added as physical stock', rg([['Item Code', d.item_code], ['Description', desc], ['UoM', uom], ['Serial', d.serial]]) + '<div class="muted">Not in your store base stock.</div>'); recent(d.item_code, d.serial, 'Unlisted', 'bad'); beep(false); }
+      }
       else if (s === 'NOT_FOUND') {
         showRes('res', 'err', 'Serial not found in your store base stock', rg([['Serial', d.serial]])); beep(false); paint();
-        const code = await askCode(d.serial);
+        const code = await resolveUnlistedCode(d.serial);
         if (code) Q.push({ kind: 'scan', rpc: 'add_unlisted_serial', args: { p_session: sid, p_serial: d.serial, p_item_code: code, p_event: uid() }, label: d.serial }, true); else recent('', d.serial, 'Skipped', '');
       }
       else if (s === 'ADDED') { showRes('nres', d.in_base ? 'ok' : 'warn', `<span>${ic('check', 18)} Added to audit</span>`, rg([['Item Code', d.item_code], ['Added', fn(d.added)], ['Your count for this line', fn(d.entry_total)]]) + (d.in_base ? '' : '<div class="muted">Not in your store base stock: it will be recorded as excess.</div>')); recent(d.item_code, '+' + fn(d.added), 'Added', 'ok'); beep(true); }
