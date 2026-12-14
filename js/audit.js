@@ -5,13 +5,35 @@ const fn = n => Number(n || 0).toLocaleString('en-IN');
 const isNet = e => !!e && (!navigator.onLine || /fetch|network|load failed|timeout/i.test(e.message || ''));
 const hhmm = () => new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 const greet = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
-function beep(ok) { try { const A = window.AudioContext || window.webkitAudioContext; if (!A) return; const c = beep.c || (beep.c = new A()), o = c.createOscillator(), g = c.createGain();
-  o.frequency.value = ok ? 880 : 220; g.gain.value = .07; o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + (ok ? .08 : .25)); } catch (e) {} }
-/* Distinct excess beep: two quick mid-tone beeps (660Hz). Reserved for the
-   Case A auto-add, so the store team hears at once that the serial went in
-   as Excess without typing. Matched stays a single high beep, errors a
-   single low beep. */
-function beepExcess() { try { const A = window.AudioContext || window.webkitAudioContext; if (!A) return; const c = beep.c || (beep.c = new A()), t0 = c.currentTime; [0, .12].forEach(dt => { const o = c.createOscillator(), g = c.createGain(); o.frequency.value = 660; g.gain.value = .07; o.connect(g); g.connect(c.destination); o.start(t0 + dt); o.stop(t0 + dt + .08); }); } catch (e) {} }
+/* Voice announcements for scan results (14 Dec 2026) — voice only, no
+   beeps. Uses the device/browser built-in speech: Microsoft David where
+   available (Windows/Edge), otherwise the device's default English
+   voice (Android phones do not carry Microsoft David). Speed 1.40x.
+   A new announcement cancels any still speaking, so fast scanning never
+   queues up old lines. */
+let __voice = null;
+function pickVoice() {
+  try {
+    const vs = speechSynthesis.getVoices() || [];
+    __voice = vs.find(v => /microsoft david/i.test(v.name))
+      || vs.find(v => /^en[-_]IN/i.test(v.lang))
+      || vs.find(v => /^en/i.test(v.lang)) || null;
+  } catch (e) { __voice = null; }
+  return __voice;
+}
+if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+function speak(text) {
+  try {
+    if (!('speechSynthesis' in window)) return;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    const v = __voice || pickVoice();
+    if (v) u.voice = v;
+    u.lang = (v && v.lang) || 'en-IN';
+    u.rate = 1.4;
+    speechSynthesis.speak(u);
+  } catch (e) {}
+}
 
 /* ---- SN prefix -> item code pre-list (excess capture, migration 46) ----
    The map is fetched once and cached. If it cannot be loaded (table not
@@ -182,7 +204,7 @@ function scanner(el, c) {
   function resolveUnlistedCode(serial) {
     return new Promise(async resolve => {
       const map = await loadSnPrefixMap();
-      if (!map) { resolve(await askCode(serial)); return; }
+      if (!map) { speak('Select the correct item code.'); resolve(await askCode(serial)); return; }
       const cands = snPrefixCandidates(serial);
       if (cands.length === 1) {
         const c = cands[0];
@@ -198,6 +220,7 @@ function scanner(el, c) {
             st.pendingAdd[serial] = { item_code: c.item_code, item_description: c.item_description, item_uom: c.item_uom, src: 'pick' };
             resolve(c.item_code);
           } }]);
+        speak('Select the correct item code.');
         o.addEventListener('remove', () => resolve(null));
         return;
       }
@@ -218,6 +241,7 @@ function scanner(el, c) {
           else { toast('Select an item code or type one.', 'err'); return false; }
         } }]);
       o.querySelector('#snpm-q').oninput = e => { const q = e.target.value.trim().toUpperCase(); o.querySelectorAll('#snpm-opts .opt').forEach(l => { l.style.display = (!q || l.textContent.toUpperCase().includes(q)) ? '' : 'none'; }); };
+      speak('Select the correct item code.');
       o.addEventListener('remove', () => resolve(null));
     });
   }
@@ -230,7 +254,7 @@ function scanner(el, c) {
         if (err || !d || d.status === 'NOT_FOUND') stopCam();
         else camPopup(d);
       }
-      if (err) { showRes(it.kind === 'non' ? 'nres' : 'res', 'err', 'Could not save', esc(rpcMsg(err))); recent(it.label, '', 'Error', 'bad'); beep(false); paint(); return focusScan(); }
+      if (err) { showRes(it.kind === 'non' ? 'nres' : 'res', 'err', 'Could not save', esc(rpcMsg(err))); recent(it.label, '', 'Error', 'bad'); speak('Error. Please retry.'); paint(); return focusScan(); }
       if (d.counts) st.counts = d.counts;
       const s = d.status;
       if (st.ck) {
@@ -238,21 +262,21 @@ function scanner(el, c) {
         else if (s === 'UNLISTED_ADDED') st.ck.serial.extra = Number(st.ck.serial.extra) + 1;
         else if (s === 'ADDED' || s === 'REPLAY') reloadCk();
       }
-      if (s === 'MATCHED') { showRes('res', 'ok', `<span>${ic('check', 18)} Serial scanned successfully!</span>${badge('Matched', 'ok')}`, rg([['Item Code', d.item_code], ['Description', d.item_description], ['Inventory Status', d.inventory_status], ['UoM', d.item_uom], ['Quality', d.item_quality], ['Serial Number', d.serial]])); recent(d.item_code, d.serial, 'Matched', 'ok'); beep(true); }
-      else if (s === 'DUPLICATE') { showRes('res', 'warn', '⚠ Already Scanned', `<div class="rg"><span>Serial</span><b>${esc(d.serial)}</b></div><div class="muted">Previously scanned in this audit.</div>`); recent('', d.serial, 'Duplicate', 'warn'); beep(false); }
+      if (s === 'MATCHED') { showRes('res', 'ok', `<span>${ic('check', 18)} Serial scanned successfully!</span>${badge('Matched', 'ok')}`, rg([['Item Code', d.item_code], ['Description', d.item_description], ['Inventory Status', d.inventory_status], ['UoM', d.item_uom], ['Quality', d.item_quality], ['Serial Number', d.serial]])); recent(d.item_code, d.serial, 'Matched', 'ok'); speak('Matched'); }
+      else if (s === 'DUPLICATE') { showRes('res', 'warn', '⚠ Already Scanned', `<div class="rg"><span>Serial</span><b>${esc(d.serial)}</b></div><div class="muted">Previously scanned in this audit.</div>`); recent('', d.serial, 'Duplicate', 'warn'); speak('Already scanned'); }
       else if (s === 'UNLISTED_ADDED') {
         const pa = st.pendingAdd[d.serial] || null; delete st.pendingAdd[d.serial];
         const dd = snpmDesc(d.item_code), desc = (pa && pa.item_description) || d.item_description || (dd && dd.item_description) || '', uom = (pa && pa.item_uom) || d.item_uom || (dd && dd.item_uom) || '';
-        if (pa && pa.src === 'auto') { showRes('res', 'ok', 'Added as Excess (auto-matched)', rg([['Item Code', d.item_code], ['Description', desc], ['UoM', uom], ['Serial', d.serial]]) + '<div class="muted">Auto-matched by SN prefix — no typing needed.</div>'); recent(d.item_code, d.serial, 'Excess (auto)', 'ok'); beepExcess(); }
-        else if (pa) { showRes('res', 'ok', 'Added as Excess', rg([['Item Code', d.item_code], ['Description', desc], ['UoM', uom], ['Serial', d.serial]]) + '<div class="muted">Not in your store base stock.</div>'); recent(d.item_code, d.serial, 'Excess', 'ok'); beep(true); }
-        else { showRes('res', 'err', 'Added as physical stock', rg([['Item Code', d.item_code], ['Description', desc], ['UoM', uom], ['Serial', d.serial]]) + '<div class="muted">Not in your store base stock.</div>'); recent(d.item_code, d.serial, 'Unlisted', 'bad'); beep(false); }
+        if (pa && pa.src === 'auto') { showRes('res', 'ok', 'Added as Excess (auto-matched)', rg([['Item Code', d.item_code], ['Description', desc], ['UoM', uom], ['Serial', d.serial]]) + '<div class="muted">Auto-matched by SN prefix — no typing needed.</div>'); recent(d.item_code, d.serial, 'Excess (auto)', 'ok'); speak('Excess added. Please keep it aside.'); }
+        else if (pa) { showRes('res', 'ok', 'Added as Excess', rg([['Item Code', d.item_code], ['Description', desc], ['UoM', uom], ['Serial', d.serial]]) + '<div class="muted">Not in your store base stock.</div>'); recent(d.item_code, d.serial, 'Excess', 'ok'); speak('Excess added. Please keep it aside.'); }
+        else { showRes('res', 'err', 'Added as physical stock', rg([['Item Code', d.item_code], ['Description', desc], ['UoM', uom], ['Serial', d.serial]]) + '<div class="muted">Not in your store base stock.</div>'); recent(d.item_code, d.serial, 'Unlisted', 'bad'); speak('Excess added. Please keep it aside.'); }
       }
       else if (s === 'NOT_FOUND') {
-        showRes('res', 'err', 'Serial not found in your store base stock', rg([['Serial', d.serial]])); beep(false); paint();
+        showRes('res', 'err', 'Serial not found in your store base stock', rg([['Serial', d.serial]])); paint();
         const code = await resolveUnlistedCode(d.serial);
         if (code) Q.push({ kind: 'scan', rpc: 'add_unlisted_serial', args: { p_session: sid, p_serial: d.serial, p_item_code: code, p_event: uid() }, label: d.serial }, true); else recent('', d.serial, 'Skipped', '');
       }
-      else if (s === 'ADDED') { showRes('nres', d.in_base ? 'ok' : 'warn', `<span>${ic('check', 18)} Added to audit</span>`, rg([['Item Code', d.item_code], ['Added', fn(d.added)], ['Your count for this line', fn(d.entry_total)]]) + (d.in_base ? '' : '<div class="muted">Not in your store base stock: it will be recorded as excess.</div>')); recent(d.item_code, '+' + fn(d.added), 'Added', 'ok'); beep(true); }
+      else if (s === 'ADDED') { showRes('nres', d.in_base ? 'ok' : 'warn', `<span>${ic('check', 18)} Added to audit</span>`, rg([['Item Code', d.item_code], ['Added', fn(d.added)], ['Your count for this line', fn(d.entry_total)]]) + (d.in_base ? '' : '<div class="muted">Not in your store base stock: it will be recorded as excess.</div>')); recent(d.item_code, '+' + fn(d.added), 'Added', 'ok'); speak('Added'); }
       paint(); if (!camOpen) focusScan();
     }
   };
@@ -305,7 +329,7 @@ function scanner(el, c) {
       scan.value = v;
       scan.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       if (document.activeElement === scan) scan.blur();
-      beep(true);
+      /* no capture beep: the result announcement follows (voice only) */
     };
     try {
       camScanner = new Html5Qrcode('camreader');
