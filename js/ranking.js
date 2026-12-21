@@ -21,6 +21,68 @@ function rkSeasons() { const map = new Map(), cur = rkSeasonOf(new Date());
   return [...map.values()].sort((a, b) => b.from - a.from).map(s => ({ ...s, label: rkSeasonLabel(s), live: s.key === cur.key })); }
 const rkWin = s => ({ p_from: s.from.toISOString(), p_to: s.to.toISOString() });
 
+/* ---------- season closure (migration 49): frozen standings, champion, Hall of Fame ----------
+   Closures/standings are plain table reads. Before migration 49 runs the tables do
+   not exist, so every read is wrapped and the page simply shows no closure UI. */
+let rkClosuresCache = null;
+async function rkClosures() {
+  if (rkClosuresCache) return rkClosuresCache;
+  try {
+    const { data, error } = await sb.from('season_closures').select('season_key,label,season_from,season_to,closed_at').order('season_from', { ascending: false });
+    if (error) throw error;
+    rkClosuresCache = data || [];
+  } catch (e) { rkClosuresCache = []; }
+  return rkClosuresCache;
+}
+async function rkStandingsTop(key, n) {
+  try {
+    const { data, error } = await sb.from('season_standings')
+      .select('code,name,circle,pan_rank,circle_rank,points,oneshot,cleansweep,hattrick,preapproved,cycles_done,cycles_held,match_rate,level')
+      .eq('season_key', key).order('pan_rank').order('points', { ascending: false }).limit(n || 3);
+    if (error) throw error;
+    return data || [];
+  } catch (e) { return []; }
+}
+const rkChampOf = async key => (await rkStandingsTop(key, 1))[0] || null;
+// Champion banner + frozen Top 3 podium for a closed season.
+function rkChampionHtml(closure, top) {
+  if (!closure || !top || !top.length) return '';
+  const c = top[0];
+  const pod = top.slice(0, 3).map((s, i) => `<div class="rk-fpod p${i + 1}"><span class="rk-fmedal">${['🥇', '🥈', '🥉'][i]}</span>
+    <b>${esc(s.code)}</b><span class="rk-fpts">${rkPts(s.points)} pts</span>${rkBonusChips(s) ? `<div>${rkBonusChips(s)}</div>` : ''}
+    <span class="rk-fsub">#${s.pan_rank} India · ${s.cycles_done}/${s.cycles_held} cycles</span></div>`).join('');
+  return `<section class="rk-champ"><div class="rk-champ-t">🏆 ${esc(closure.label)} Season Champion</div>
+    <div class="rk-champ-store">${esc(c.code)}</div>
+    <div class="rk-champ-meta"><b>${rkPts(c.points)} points</b>${c.oneshot ? ` · 🎯×${c.oneshot}` : ''}${c.cleansweep ? ` · 🧹×${c.cleansweep}` : ''}${c.hattrick ? ` · ⭐ Hat-Trick +${c.hattrick}` : ''}</div>
+    <div class="rk-fpodium">${pod}</div>
+    <div class="rk-champ-note">Final standings frozen on ${fdate(closure.closed_at)} — this result never changes. The new season is a fresh race for everyone.</div></section>`;
+}
+// Small defending-champion strip on the live season (latest closed season).
+function rkDefendingHtml(closure, champ) {
+  if (!closure || !champ) return '';
+  return `<div class="rk-defend">🏆 Defending champion — <b>${esc(champ.code)}</b> won ${esc(closure.label)} with <b>${rkPts(champ.points)} points</b>${champ.oneshot ? ` (🎯×${champ.oneshot})` : ''}. This season everyone starts from zero.</div>`;
+}
+// Final-stretch banner on the live season (last 14 days of the quarter).
+function rkFinalStretchHtml(season) {
+  if (!season || !season.live) return '';
+  const end = new Date(season.to.getTime() - 1), days = Math.ceil((season.to - Date.now()) / 864e5);
+  if (days > 14 || days < 0) return '';
+  return `<div class="rk-final">🏁 <b>Final stretch — ${esc(season.label)} ends ${fdate(end)}.</b> After the last cycle's deadline, shortage remarks must be updated and accepted within <b>3 days</b>. Then the standings freeze and the season winner is announced.</div>`;
+}
+// Hall of Fame: every closed season's champion, permanent.
+async function rkHallHtml() {
+  const closures = await rkClosures();
+  if (!closures.length) return '';
+  const rows = [];
+  for (const c of closures) { const champ = await rkChampOf(c.season_key); if (champ) rows.push({ c, champ }); }
+  if (!rows.length) return '';
+  return `<section class="card rk-hall"><div class="rk-hall-t">🏛️ Hall of Fame</div>
+    ${rows.map(({ c, champ }) => `<div class="rk-hall-row"><span class="rk-hall-season">${esc(c.label)}</span>
+      <span class="rk-hall-champ">🏆 <b>${esc(champ.code)}</b></span>
+      <span class="rk-hall-pts">${rkPts(champ.points)} pts${champ.oneshot ? ` · 🎯×${champ.oneshot}` : ''}${champ.hattrick ? ` · ⭐ +${champ.hattrick}` : ''}</span>
+      <span class="rk-hall-date">frozen ${fdate(c.closed_at)}</span></div>`).join('')}</section>`;
+}
+
 /* ---------- levels (gates mirror public._store_level in migration 29) ---------- */
 const RK_LEVELS = ['Unranked', 'Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond', 'Champion'];
 const RK_LVL = { Champion: '#7C3AED', Diamond: '#2563EB', Platinum: '#0E7490', Gold: '#B8860B', Silver: '#64748B', Bronze: '#B45309', Unranked: '#94A3B8' };
@@ -40,7 +102,7 @@ const rkBonusChips = s => { const o = Number((s && s.oneshot) || 0), c = Number(
   p = Number((s && s.preapproved) || 0), pn = Number((s && s.pre_cycles) || 0);
   return (o || c || h || p) ? `<span class="rk-bonus">${o ? `<span title="One-Shot cycles this season — zero shortage, or shortage only from Issued to FE remarks fully accepted, never reopened">🎯×${o}</span>` : ''}${c ? `<span title="Clean Sweep cycles this season — shortage fully explained and accepted, closed at zero">🧹×${c}</span>` : ''}${h ? `<span title="Hat-Trick bonus — +10 for every 3 One-Shot cycles in a row this season">⭐ Hat-Trick +${h}</span>` : ''}${p ? `<span title="Pre-approved points — this store joined after the season started, so it was given the topper's points for the ${pn} cycle${pn === 1 ? '' : 's'} that closed before it was created">✅ Pre-approved ×${pn}</span>` : ''}</span>` : ''; };
 const rkHow = () => `<details class="rk-how"><summary>How points & levels work</summary>
-  <p><b>Seasons.</b> Ranking runs in 3-month seasons (calendar quarters: Jan–Mar, Apr–Jun, Jul–Sep, Oct–Dec). Only audit cycles of the season count, so every season starts fresh and a finished season's result never changes.</p>
+  <p><b>Seasons.</b> Ranking runs in 3-month seasons (calendar quarters: Jan–Mar, Apr–Jun, Jul–Sep, Oct–Dec, about 9 weekly cycles). Only audit cycles of the season count, so every season starts fresh. After the season's last cycle, shortage remarks must be updated and accepted within <b>3 days</b> of its deadline; then management <b>closes the season</b> — the final standings are <b>frozen</b>, the <b>season champion</b> is announced on this page, and the result joins the <b>Hall of Fame</b> permanently. A frozen result never changes, even if a remark is accepted later. The next season starts automatically with the first cycle of the new quarter — cycle numbering simply continues (Cycle 10, 11, …) and every store starts from zero.</p>
   <p><b>Dedicated stores only.</b> Ranking is only for <b>Dedicated</b> stores. A <b>Shared</b> store still audits normally, but it earns no points, no level and no rank, and it never appears in the Top 3 or the ranking export.</p>
   <p><b>Points.</b> For every cycle of the season your store <b>completes</b> you earn <b>20 points for taking part</b> plus <b>your match rate</b> (up to 100 points). A cycle you do not complete earns 0.</p>
   <p><b>Bonus awards.</b> A completed cycle can earn one extra award. <b>🎯 One-Shot (+10)</b> — you submitted with <b>zero genuine shortage</b> and your audit was <b>never reopened</b>. Shortage explained <b>only</b> with <b>Issued to FE</b> remarks also counts as One-Shot when management accepts all of it, because issued stock sometimes does not reflect in the report. <b>🧹 Clean Sweep (+5)</b> — shortage was found, but you explained <b>all</b> of it with remarks (including any category other than Issued to FE), management accepted every one, and the cycle closed at <b>zero genuine shortage</b> (and the audit was never reopened). A cycle earns only one award, so the most a single cycle can give is <b>130 points</b>. <b>⭐ Hat-Trick (+10)</b> is a season bonus, not a per-cycle award: <b>every 3 One-Shot cycles in a row</b> earn <b>+10 points</b> — 6 in a row earn +20, 7 in a row also earn +20. A reopen or a Clean Sweep breaks the current run, but Hat-Trick points already earned stay, and a fresh run of 3 after it earns again. The 🎯 / 🧹 counts and the ⭐ chip next to the points show how many times the store has earned each award this season.</p>
@@ -49,7 +111,7 @@ const rkHow = () => `<details class="rk-how"><summary>How points & levels work</
   <p><b>Match rate and shortage show your latest audit.</b> Every cycle is audited against a fresh base-data upload, so your ranking position is your latest completed cycle of the season — its match rate, shortage and in-transit figures are the ones shown. A serial still missing in the next cycle is the same one missing device, so it counts once; an item you find later stops counting; a non-serialized item counts at its latest short quantity. Points still add up across every cycle you complete.</p>
   <p><b>Levels.</b> Points alone are not enough — a level also needs quality: Bronze ≥ 50% of the season's cycles completed, match ≥ 85%, genuine shortage ≤ 8% · Silver ≥ 65%, ≥ 90%, ≤ 5% · Gold ≥ 80%, ≥ 97%, ≤ 2% · Platinum ≥ 90%, ≥ 98%, ≤ 1.5% · Diamond 100%, ≥ 99%, ≤ 0.5% · Champion 100%, match above 99%, ≤ 0.05% and every audit submitted within its deadline. The points target on the level card is a live benchmark — the lowest points held by any store at the next level this season (estimated from the level criteria when no store holds that level yet). The level itself is always decided by the targets.</p>
   <p><b>Shortage revision.</b> If part of your genuine shortage happened for a process reason — issued to an FE, an S2S transfer, a cancelled S2W, a dummy serial, an IT error — add a remark against it on your result page. Once management reviews and accepts it, that quantity stops counting as your shortage: your points, match rate and level update immediately. The original audited numbers are always kept alongside.</p>
-  <p><b>Ranks.</b> Your rank is based on total points of the season. If stores have the same points, the one with the <b>lower genuine shortage %</b> ranks higher. Ranks run 1, 2, 3 without gaps: if two stores share rank 1, the next store is rank 2. Circles are ranked on the <b>average points per store</b>, so big and small circles compare fairly.</p></details>`;
+  <p><b>Ranks.</b> Your rank is based on total points of the season. If stores are tied on points, the store with <b>more 🎯 One-Shot goals</b> ranks higher; if still tied, <b>more 🧹 Clean Sweeps</b>; then the <b>lower genuine shortage %</b>. Ranks run 1, 2, 3 without gaps: if two stores share rank 1, the next store is rank 2. Circles are ranked on the <b>average points per store</b>, so big and small circles compare fairly.</p></details>`;
 
 PAGES.ranking = async el => {
   if (isStaff()) return rankStaff(el);
@@ -122,15 +184,26 @@ PAGES.ranking = async el => {
       ${seg(ring(100, sOk, sOk ? '✓' : '!'), rkPct(cpct), sOk, 'Genuine Shortage', `≤ ${g.short}% required`, sOk)}
       ${g.ontime ? seg(ring(100, !d.late_count, !d.late_count ? '✓' : '!'), d.late_count ? d.late_count + ' late' : 'All on time', !d.late_count, 'On-time Submission', 'Every audit within its deadline', !d.late_count) : ''}</div></div>`; }
   const nCyc = d.cycles.length;
+  // Season closure (migration 49): champion/defending/final-stretch banners + Hall of Fame.
+  const closures = await rkClosures();
+  const curClosure = closures.find(c => c.season_key === cur.key);
+  let seasonBanner = '';
+  if (curClosure) seasonBanner = rkChampionHtml(curClosure, await rkStandingsTop(cur.key, 3));
+  else {
+    seasonBanner = rkFinalStretchHtml(cur);
+    if (closures.length) seasonBanner += rkDefendingHtml(closures[0], await rkChampOf(closures[0].season_key));
+  }
+  const hallHtml = await rkHallHtml();
   el.innerHTML = `<div class="pagehead"><div><h1>My Ranking</h1><p class="muted" style="margin:4px 0 0">${esc(d.store)} · ${esc(d.circle)} Circle</p></div>
     <div class="rk-stag"><span class="livepill"><i></i>Live Season</span><span class="rk-stxt">${cur.label} | ${d.cycles_held} cycle${d.cycles_held === 1 ? '' : 's'}</span></div></div>
+    ${seasonBanner}
     <div class="rk-top4">${lvlCard}
     ${rankCard('rc-c', icoCrown, 'Circle Rank', d.circle_rank, esc(d.circle) + ' Circle · of ' + d.circle_total)}
     ${rankCard('rc-i', icoBars, 'India Rank', d.pan_rank, 'All stores · of ' + d.pan_total)}
     <div class="card rk-pc">${donut}<div><small>Season Progress</small><div class="rk-pn">${comp}% completed</div><div class="bar2 rk-pbar"><i style="width:${comp}%"></i></div><div class="rk-sub">${d.cycles_held ? (d.cycles_held - d.cycles_done) + ' cycle' + (d.cycles_held - d.cycles_done === 1 ? '' : 's') + ' remaining' : 'No cycles yet this season'}</div></div></div></div>
     ${kpis}${journey}
     <div class="card rk-perf"><b>Season Performance</b><div class="rk-twrap">${nCyc ? tbl(['Audit Cycle', 'Status', 'Cycle', 'Match Rate', 'Genuine Shortage', 'In Transit', 'Points'], d.cycles.map((c, ix) => `<tr><td>${esc(c.name)}${c.status === 'ACTIVE' ? ' ' + badge('Open', 'info') : ''}</td><td>${c.done ? badge('Completed', 'ok') : badge('Not completed', 'bad')}</td>
-      <td>${nCyc - ix} / ${nCyc}</td><td>${c.match_rate == null ? '—' : c.match_rate + '%'}</td><td>${c.done ? rkPts(c.short_other) : '—'}</td><td>${c.done ? rkPts(c.short_transit) : '—'}</td><td><b>${rkPts(c.points)}</b>${c.bonus === 10 ? ' <span class="rk-btag os">🎯 One-Shot +10</span>' : c.bonus === 5 ? ' <span class="rk-btag cs">🧹 Clean Sweep +5</span>' : ''}</td></tr>`).join('')) : '<p class="muted">No audit cycle yet this season.</p>'}</div></div>${nextCard}${rkHow()}`;
+      <td>${nCyc - ix} / ${nCyc}</td><td>${c.match_rate == null ? '—' : c.match_rate + '%'}</td><td>${c.done ? rkPts(c.short_other) : '—'}</td><td>${c.done ? rkPts(c.short_transit) : '—'}</td><td><b>${rkPts(c.points)}</b>${c.bonus === 10 ? ' <span class="rk-btag os">🎯 One-Shot +10</span>' : c.bonus === 5 ? ' <span class="rk-btag cs">🧹 Clean Sweep +5</span>' : ''}</td></tr>`).join('')) : '<p class="muted">No audit cycle yet this season.</p>'}</div></div>${nextCard}${hallHtml}${rkHow()}`;
 };
 
 // ---- a table over already-loaded rows: click a heading to sort (A to Z / Z to A, low to high / high to low). No filters. ----
@@ -265,9 +338,51 @@ const rkTopCard = (c, s) => `<div class="tcard">
     <div class="tc-r amber"><span>${RK_ICON.crown}</span><div><small>Circle Rank</small><b>${s ? '#' + s.circle_rank : '#1'}</b></div></div></div></div>`;
   el.innerHTML = `${stores.length && !('level' in stores[0]) ? rkStaleBanner : ''}<div class="pagehead rk-phead"><div><h1>Ranking</h1></div>
     <div class="rk-sctrl"><label for="rk-season">Season</label><select id="rk-season">${seasons.map((s, i) => `<option value="${i}" ${i === si ? 'selected' : ''}>${s.label}</option>`).join('')}</select><span id="rk-live"></span></div></div>
+    <div id="rk-season-banner"></div>
     <div class="tabs seg rk-tabs" id="rk-tabs" style="margin-bottom:12px">${tabs.map(t => `<button class="tab ${t[0] === F.tab ? 'on' : ''}" data-t="${t[0]}">${ic(t[2], 16)}<span>${t[1]}</span></button>`).join('')}</div><div id="rk-body"></div>`;
   const body = el.querySelector('#rk-body');
-  el.querySelector('#rk-season').onchange = async e => { si = +e.target.value; F.page = 1; F.c = ''; F.q = ''; try { await load(); } catch (err) { toast(rpcMsg(err), 'err'); return; } draw(); };
+  // Season closure (migration 49): champion/defending/final-stretch banner,
+  // admin Close Season panel, Hall of Fame. All reads fail soft before the
+  // migration runs, so the page works unchanged without it.
+  let hallHtml = '';
+  const refreshSeasonBanner = async () => {
+    const host = el.querySelector('#rk-season-banner');
+    if (!host) return;
+    const season = seasons[si], closures = await rkClosures();
+    const closure = closures.find(c => c.season_key === season.key);
+    let html = '';
+    if (closure) html += rkChampionHtml(closure, await rkStandingsTop(season.key, 3));
+    else {
+      html += rkFinalStretchHtml(season);
+      if (season.live && closures.length) html += rkDefendingHtml(closures[0], await rkChampOf(closures[0].season_key));
+    }
+    if (admin) {
+      const end = new Date(season.to.getTime() - 1);
+      const canClose = !closure && Date.now() >= season.to.getTime() - 14 * 864e5;
+      html += `<div class="card rk-close-panel"><div class="rk-close-t">🔒 Season Closure — ${esc(season.label)}</div>
+        ${closure
+          ? `<p class="muted" style="margin:4px 0 0">This season was closed on ${fdate(closure.closed_at)}. Final standings are frozen and the champion is in the Hall of Fame.</p>`
+          : `<p class="muted" style="margin:4px 0 8px">Season ends ${fdate(end)}. After the last cycle's deadline, give stores <b>3 days</b> to get every shortage remark updated and accepted — then close the season to freeze the final standings and announce the winner. Closing cannot be undone.</p>
+             <button type="button" class="btn yel" id="rk-close-season" ${canClose ? '' : 'disabled title="Available in the last 14 days of the season"'}>Close Season &amp; Announce Winner</button>
+             ${canClose ? '' : '<span class="muted" style="margin-left:8px;font-size:12.5px">Available in the last 14 days of the season.</span>'}`}
+        </div>`;
+    }
+    host.innerHTML = html;
+    const btn = host.querySelector('#rk-close-season');
+    if (btn) btn.onclick = () => {
+      openModal('Close ' + season.label + '?',
+        `<p>This freezes the final standings of <b>${esc(season.label)}</b> exactly as they are now and announces the season champion on the Ranking page and in the Hall of Fame.</p>
+         <p>Make sure the last cycle is complete and every shortage remark has been updated and accepted — remarks accepted after closing will <b>not</b> change the frozen result. This cannot be undone.</p>`,
+        [cancelBtn, { label: 'Close Season & Announce Winner', cls: 'yel', fn: async () => {
+          const { data, error } = await sb.rpc('close_season', { ...rkWin(season), p_label: season.label });
+          if (error) throw error;
+          rkClosuresCache = null;
+          toast(`🏆 ${season.label} closed — champion: ${data && data.champion ? data.champion : ''} (${data ? rkPts(data.points) : ''} points)`, 'ok');
+          await load(); await refreshSeasonBanner(); draw();
+        } }]);
+    };
+  };
+  el.querySelector('#rk-season').onchange = async e => { si = +e.target.value; F.page = 1; F.c = ''; F.q = ''; try { await load(); } catch (err) { toast(rpcMsg(err), 'err'); return; } draw(); refreshSeasonBanner(); };
   const pager = (total, pages) => {
     if (!total) return '';
     const from = (F.page - 1) * F.ps + 1, to = Math.min(total, F.page * F.ps);
@@ -320,7 +435,7 @@ const rkTopCard = (c, s) => `<div class="tcard">
       body.innerHTML = `<div class="rk-frow"><div class="rk-fc"><label>Circle</label><select id="rk-c"><option value="">All circles</option>${cs.map(c => `<option ${c === F.c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
         <div class="rk-fs"><label>Search store</label><div class="rk-swrap">${ic('search', 15)}<input id="rk-q" placeholder="Search store code or name..." value="${esc(F.q)}"></div></div>
         <div class="rk-fe"><label>&nbsp;</label><div class="rk-dd"><button type="button" class="btn" id="rk-exp">${ic('dl', 15)} Export</button><div class="rk-dmenu" id="rk-expmenu" hidden><button type="button" id="rk-expx">Excel (.xlsx)</button></div></div></div></div>
-        ${stats}${podium()}<div class="rk-tt"><b>All Stores</b>${excl ? '<span class="muted">Top 3 shown above</span>' : ''}</div><div class="card" id="rk-table" style="padding:14px">${rkGrid(SC, pageRows, SS, 'No stores match.')}</div>${pager(tRows.length, pages)}${rkHow()}`;
+        ${stats}${podium()}<div class="rk-tt"><b>All Stores</b>${excl ? '<span class="muted">Top 3 shown above</span>' : ''}</div><div class="card" id="rk-table" style="padding:14px">${rkGrid(SC, pageRows, SS, 'No stores match.')}</div>${pager(tRows.length, pages)}${hallHtml}${rkHow()}`;
       body.onclick = e => {
         const t = e.target;
         const pg = t.closest('[data-pg]');
@@ -341,4 +456,6 @@ const rkTopCard = (c, s) => `<div class="tcard">
   };
   el.querySelector('#rk-tabs').onclick = e => { const b = e.target.closest('[data-t]'); if (b) { F.tab = b.dataset.t; F.page = 1; draw(); } };
   draw();
+  refreshSeasonBanner();
+  rkHallHtml().then(h => { if (h) { hallHtml = h; draw(); } });
 }
