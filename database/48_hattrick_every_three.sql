@@ -10,8 +10,11 @@
 --   Unchanged rules:
 --   * The 3 One-Shot cycles must be CONSECUTIVE (a reopen or a
 --     non-One-Shot cycle breaks the run).
---   * Any Clean Sweep in the season still blocks Hat-Trick points
---     entirely.
+--   * A Clean Sweep (or any non-One-Shot cycle) only BREAKS the
+--     current run — it does not cancel Hat-Trick points already
+--     earned, and a fresh run of 3 after it earns again.
+--     Example: cycles 1,2,3 One-Shot = +10; 4,5 One-Shot, 6 Clean
+--     Sweep = no Hat-Trick for that run; 7,8,9 One-Shot = +10 again.
 --   * 'Issued to FE'-only cycles count as One-Shot (migration 47),
 --     so they count in Hat-Trick runs too.
 --   * RETROACTIVE: points recalculate live, so past cycles of the
@@ -114,7 +117,7 @@ language sql stable security definer set search_path = '' as $$
            coalesce(a.pts, 0) as pts,
            coalesce(a.late_n, 0) as late_n,
            coalesce(a.os_n, 0) as os_n, coalesce(a.cs_n, 0) as cs_n,
-           case when coalesce(a.cs_n, 0) = 0 then coalesce(ht.ht_pts, 0) else 0 end as htb,
+           coalesce(ht.ht_pts, 0) as htb,
            coalesce(m.pre_pts, 0) as pre_pts, coalesce(m.pre_n, 0) as pre_n,
            case when coalesce(sn.s_ex, 0) - coalesce(sn.s_trs, 0) > 0 then round(100 * (coalesce(sn.s_ma, 0) + sn.s_acc) / (sn.s_ex - sn.s_trs), 4) end as mrate
       from public.stores s join public.circles c on c.id = s.circle_id
