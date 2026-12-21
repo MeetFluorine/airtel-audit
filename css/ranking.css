@@ -356,3 +356,28 @@
   .rk-fpod b{font-size:12.5px}.rk-fpod.p1 b{font-size:14px}
   .rk-hall-season{min-width:0}
 }
+
+/* Hall of Fame page (js/halloffame.js) */
+.hof-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.hof-sel-l{font-weight:700;font-size:13.5px;display:flex;gap:8px;align-items:center}
+.hof-sel-l select{padding:8px 10px;border:1px solid #D8E2DC;border-radius:10px;font:inherit;font-weight:600;background:#fff;max-width:100%}
+.hof-mine{background:linear-gradient(135deg,#FFF6DC,#FFEDBE);border:1px solid #EAD9A0;color:#5C4708;border-radius:12px;padding:12px 16px;font-size:14px;margin-bottom:14px}
+.hof-admin{background:#EEF4FF;border:1px solid #C9DBF7;color:#274B7A;border-radius:12px;padding:11px 14px;font-size:13.5px;margin-bottom:14px}
+.hof-table-card{padding:16px 18px}
+.hof-t{font-size:16px;font-weight:800;margin-bottom:10px}
+.hof-table{width:100%;border-collapse:collapse;font-size:13.5px}
+.hof-table th{text-align:left;padding:8px 10px;color:#5B6B62;font-size:12px;text-transform:uppercase;letter-spacing:.4px;border-bottom:2px solid #E6EFE9;white-space:nowrap}
+.hof-table td{padding:9px 10px;border-bottom:1px solid #EEF3F0;white-space:nowrap}
+.hof-name{font-size:11.5px;white-space:normal}
+.hof-row-mine{background:#FFF6DC}
+.hof-row-circle{background:#F2F8F4}
+.hof-row-mine.hof-row-circle{background:#FFF6DC}
+.hof-note{font-size:12.5px;margin-top:8px}
+.hof-table-card .btn{margin-top:12px}
+button.hof-past{width:100%;background:none;border:none;border-top:1px solid #EEF3F0;font:inherit;text-align:left;cursor:pointer;border-radius:8px}
+button.hof-past:hover{background:#FBF6E3}
+button.hof-past.on{background:#FFF6DC}
+@media(max-width:640px){
+  .hof-table-card{padding:14px 12px}
+  .hof-sel-l{flex-wrap:wrap}
+}

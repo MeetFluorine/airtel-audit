@@ -1,7 +1,7 @@
 // App core: auth screens, loading screens, role-based shell (sidebar + topbar), router.
 const ROLE_LABEL = { ADMIN: 'Administrator', CIRCLE_HEAD: 'Circle Head', AM: 'Assistant Manager', STORE_USER: 'Store User' };
-const NAV_STORE = [['dashboard', 'Dashboard', 'home'], ['basedata', 'Base Data', 'box'], ['audit', 'Start Audit', 'play'], ['result', 'My Result', 'clip'], ['ranking', 'Ranking', 'trend'], ['profile', 'My Profile', 'user']];
-const NAV_STAFF = [{ k: 'dashboard', t: 'Dashboard', i: 'home' }, { k: 'ranking', t: 'Ranking', i: 'trend' },
+const NAV_STORE = [['dashboard', 'Dashboard', 'home'], ['basedata', 'Base Data', 'box'], ['audit', 'Start Audit', 'play'], ['result', 'My Result', 'clip'], ['ranking', 'Ranking', 'trend'], ['halloffame', 'Hall of Fame', 'trophy'], ['profile', 'My Profile', 'user']];
+const NAV_STAFF = [{ k: 'dashboard', t: 'Dashboard', i: 'home' }, { k: 'ranking', t: 'Ranking', i: 'trend' }, { k: 'halloffame', t: 'Hall of Fame', i: 'trophy' },
   { g: 'mgmt', t: 'Management', i: 'grid', kids: [['stores', 'Stores'], ['users', 'Users'], ['snprefix', 'SN Prefix Map']] },
   { g: 'ops', t: 'Operations', i: 'scan', kids: [['storeaudit', 'Store Audit'], ['basestock', 'Base Stock'], ['review', 'Shortage Review']] },
   { g: 'reports', t: 'Reports', i: 'file', kids: [['reports', 'Reports'], ['logs', 'Audit Logs']] },
@@ -14,7 +14,8 @@ const GROUP_OF = { reports: 'reports', logs: 'reports', stores: 'mgmt', users: '
 const HEAD = { dashboard: ['Dashboard', ''], reports: ['Reports', 'Download audit reports, analytics and export data.'], logs: ['Audit Logs', 'Track all activities and changes in the system.'],
   stores: ['Stores', 'Manage all stores across circles.'], users: ['Users', 'Manage application users, roles and store assignments.'], snprefix: ['SN Prefix Map', 'Manage the serial-number prefix to item code pre-list used when a scanned serial is not in base stock.'], storeaudit: ['Store Audit', 'Monitor store-wise audit progress, view variances and drill down to detailed records.'],
   basestock: ['Base Stock', "Upload and freeze each store's base stock for the current audit cycle."], review: ['Shortage Review', ''], storedetail: ['', ''], result: ['', ''], profile: ['My Account', 'View and manage your profile information.'],
-  ranking: ['Ranking', 'Store and circle ranking based on audit results and participation.'] };
+  ranking: ['Ranking', 'Store and circle ranking based on audit results and participation.'],
+  halloffame: ['🏆 Hall of Fame', 'Season champions and frozen final standings — every closed season, forever.'] };
 
 const S = { session: null, profile: null, store: null, circles: [], recovery: false, cycles: [], cycleId: null, cycleName: '', progress: null, openGroup: null, ctx: null, shellUser: null };
 const root = () => document.getElementById('app');
@@ -135,7 +136,7 @@ function holdView(rejected) {
 
 /* ---------- shell ---------- */
 function resolvePage(h, staff) {
-  const ok = staff ? ['dashboard', 'reports', 'logs', 'stores', 'users', 'snprefix', 'storeaudit', 'basestock', 'storedetail', 'result', 'ranking', 'profile', 'review'] : ['dashboard', 'basedata', 'audit', 'result', 'ranking', 'profile'];
+  const ok = staff ? ['dashboard', 'reports', 'logs', 'stores', 'users', 'snprefix', 'storeaudit', 'basestock', 'storedetail', 'result', 'ranking', 'halloffame', 'profile', 'review'] : ['dashboard', 'basedata', 'audit', 'result', 'ranking', 'halloffame', 'profile'];
   return ok.includes(h) ? h : 'dashboard';
 }
 const userCard = (sub) => `<div class="usercard"><a class="avatar" href="#/profile" title="My profile">${esc(initials(S.profile.full_name))}</a><div class="un"><b>${esc(S.profile.full_name)}</b><small>${sub}</small><small>${ROLE_LABEL[S.profile.role]}</small></div><button class="lo" id="out" title="Log out">${ic('logout', 20)}</button></div>`;
