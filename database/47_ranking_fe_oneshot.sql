@@ -30,6 +30,12 @@
 --   pending — this file includes their hattrick / pre-approved logic
 --   via 44). If 36, 40, 41 or 44 is ever re-run after this file,
 --   re-run this file again, otherwise the FE One-Shot rule is lost.
+--   RETROACTIVE: points are recalculated live from the audit and
+--   remark data on every ranking call — nothing is stored. So the
+--   moment this file runs, every past cycle of the season whose
+--   shortage was only 'Issued to FE' remarks and fully accepted
+--   immediately moves from Clean Sweep +5 to One-Shot +10. No
+--   backfill or re-acceptance is needed.
 -- Run once in the Supabase SQL Editor (safe to re-run).
 -- =====================================================================
 
